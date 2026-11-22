@@ -10,3 +10,7 @@ api-gateway (WebFlux) модуль не использует.
 
 **Последствия.** Изменение `common` пересобирает все сервисы (они в одном монорепозитории и версии, это приемлемо).
 Бизнес-классы и DTO в `common` класть запрещено — сервисы общаются только по HTTP/событиям.
+
+Обработчик ошибок подключается через auto-configuration, а не component scan. Если появятся slice-тесты
+(`@WebMvcTest`), на них нужно добавить `@ImportAutoConfiguration(CommonWebAutoConfiguration.class)`, иначе
+тест увидит стандартный формат ошибок Spring. Свой бин `Clock` в сервисе или тесте заменяет общий (`@ConditionalOnMissingBean`).

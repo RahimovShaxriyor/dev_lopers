@@ -1,14 +1,16 @@
 package uz.devlopers.common.config;
 
 import java.time.Clock;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** A single Clock bean makes "now" replaceable in tests. */
+/** A single Clock bean makes "now" replaceable: a service or test can declare its own Clock instead. */
 @Configuration
 public class ClockConfig {
 
     @Bean
+    @ConditionalOnMissingBean
     public Clock clock() {
         return Clock.systemUTC();
     }
