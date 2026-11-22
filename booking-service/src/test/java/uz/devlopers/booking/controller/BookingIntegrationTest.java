@@ -123,6 +123,15 @@ class BookingIntegrationTest {
     }
 
     @Test
+    void bodyValidationErrorsAreKeyedByField() throws Exception {
+        mockMvc.perform(post("/api/bookings").header("X-User-Id", USER)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors.seatId").exists());
+    }
+
+    @Test
     void seatTakenReturns409WithSeatServiceCode() throws Exception {
         when(seatClient.hold(eq(seatId), any(), any()))
                 .thenThrow(new ConflictException("SEAT_NOT_AVAILABLE", "Seat is not available"));

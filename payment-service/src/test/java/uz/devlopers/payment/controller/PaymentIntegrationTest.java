@@ -44,11 +44,13 @@ import uz.devlopers.payment.client.BookingInfo;
 import uz.devlopers.payment.dto.CreatePaymentRequest;
 import uz.devlopers.payment.exception.ConflictException;
 import uz.devlopers.payment.exception.ServiceUnavailableException;
+import uz.devlopers.payment.repository.PaymentRepository;
 import uz.devlopers.payment.service.MockPaymentProvider;
+import uz.devlopers.payment.service.PaymentConfirmationRetryJob;
 import uz.devlopers.payment.service.PaymentService;
 
 /** Real PostgreSQL; booking-service is a Mockito mock; the mock provider is spied to count charges. */
-@SpringBootTest
+@SpringBootTest(properties = {"payment.scheduling.enabled=false", "payment.confirmation-retry.min-age=PT0S"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class PaymentIntegrationTest {
@@ -60,6 +62,12 @@ class PaymentIntegrationTest {
 
     @Autowired
     private PaymentService paymentService;
+
+    @Autowired
+    private PaymentRepository paymentRepository;
+
+    @Autowired
+    private PaymentConfirmationRetryJob retryJob;
 
     @MockitoBean
     private BookingClient bookingClient;
@@ -160,6 +168,39 @@ class PaymentIntegrationTest {
     }
 
     @Test
+    void backgroundJobFinishesConfirmationWithoutClientRetry() throws Exception {
+        doThrow(new ServiceUnavailableException("BOOKING_SERVICE_UNAVAILABLE", "down"))
+                .when(bookingClient).confirmBooking(eq(bookingId), anyLong());
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
+                .andExpect(status().isServiceUnavailable());
+
+        doNothing().when(bookingClient).confirmBooking(eq(bookingId), anyLong());
+        retryJob.retryUnconfirmedPayments();
+
+        long paymentId = paymentIdForBooking();
+        mockMvc.perform(get("/api/payments/{id}", paymentId).header("X-User-Id", USER))
+                .andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.bookingConfirmed").value(true));
+    }
+
+    @Test
+    void backgroundJobRefundsOnlyOnce() throws Exception {
+        doThrow(new ServiceUnavailableException("BOOKING_SERVICE_UNAVAILABLE", "down"))
+                .when(bookingClient).confirmBooking(eq(bookingId), anyLong());
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success").andExpect(status().isServiceUnavailable());
+
+        doThrow(new ConflictException("BOOKING_EXPIRED", "expired"))
+                .when(bookingClient).confirmBooking(eq(bookingId), anyLong());
+        retryJob.retryUnconfirmedPayments();
+        retryJob.retryUnconfirmedPayments();
+
+        mockMvc.perform(get("/api/payments/{id}", paymentIdForBooking()).header("X-User-Id", USER))
+                .andExpect(jsonPath("$.status").value("REFUNDED"))
+                .andExpect(jsonPath("$.failureReason").value("BOOKING_EXPIRED"));
+        verify(paymentProvider, times(1)).refund(anyString(), anyLong(), anyString());
+    }
+
+    @Test
     void cannotPayForSomeoneElsesBooking() throws Exception {
         pay(UUID.randomUUID().toString(), "intruder", bookingId, "tok_success")
                 .andExpect(status().isNotFound())
@@ -204,6 +245,12 @@ class PaymentIntegrationTest {
         }
         assertThat(paymentIds).hasSize(1);
         verify(paymentProvider, times(1)).charge(anyLong(), anyString(), anyString(), eq(key));
+    }
+
+    private long paymentIdForBooking() {
+        return paymentRepository.findAll().stream()
+                .filter(p -> p.getBookingId().equals(bookingId))
+                .findFirst().orElseThrow().getId();
     }
 
     private ResultActions pay(String key, String user, long booking, String cardToken) throws Exception {

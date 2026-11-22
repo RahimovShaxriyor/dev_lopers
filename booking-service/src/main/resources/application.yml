@@ -25,13 +25,16 @@ clients:
   ticket-service:
     url: ${TICKET_SERVICE_URL:http://localhost:8085}
   connect-timeout: PT2S
-  read-timeout: PT5S
+  # Longer than seat-service's own call to event-service (2s connect + 5s read)
+  read-timeout: PT10S
 
 booking:
   # How long an unpaid booking keeps the seat. Must not exceed seat.max-hold-duration (PT30M).
   hold-duration: ${BOOKING_HOLD_DURATION:PT10M}
   expiry:
     interval: PT30S
+    # A payment started right before the deadline may still confirm within this time.
+    # Keep equal to seat.hold-grace in seat-service.
     grace: PT30S
 
 management:

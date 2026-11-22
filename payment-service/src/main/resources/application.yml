@@ -25,6 +25,12 @@ clients:
   connect-timeout: PT2S
   read-timeout: PT15S
 
+payment:
+  confirmation-retry:
+    # How often charged-but-unconfirmed payments are retried, and how old they must be.
+    interval: PT30S
+    min-age: PT30S
+
 management:
   endpoints:
     web:

@@ -38,7 +38,7 @@ public class EventController {
 
     @GetMapping
     public PageResponse<EventResponse> list(@RequestParam(required = false) EventStatus status,
-                                            @RequestParam(defaultValue = "0") @Min(0) int page,
+                                            @RequestParam(defaultValue = "0") @Min(0) @Max(10_000) int page,
                                             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         return eventService.list(status, page, size);
     }

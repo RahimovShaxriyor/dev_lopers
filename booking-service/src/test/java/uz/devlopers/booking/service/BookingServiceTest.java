@@ -30,6 +30,7 @@ import uz.devlopers.booking.client.TicketClient;
 import uz.devlopers.booking.client.TicketInfo;
 import uz.devlopers.booking.entity.Booking;
 import uz.devlopers.booking.entity.BookingStatus;
+import uz.devlopers.booking.exception.ConflictException;
 import uz.devlopers.booking.exception.ServiceUnavailableException;
 import uz.devlopers.booking.mapper.BookingMapper;
 import uz.devlopers.booking.repository.BookingRepository;
@@ -53,7 +54,7 @@ class BookingServiceTest {
     @BeforeEach
     void setUp() {
         bookingService = new BookingService(bookingRepository, new BookingMapper(), seatClient, ticketClient,
-                transactionTemplate, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofMinutes(10));
+                transactionTemplate, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofMinutes(10), Duration.ofSeconds(30));
     }
 
     @Test
@@ -88,7 +89,7 @@ class BookingServiceTest {
     void confirmSellsSeatBeforeIssuingTicket() {
         Booking booking = pendingBooking();
         when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
-        when(bookingRepository.attachPayment(1L, 9L, NOW)).thenReturn(1);
+        when(bookingRepository.attachPayment(1L, 9L, NOW.minusSeconds(30), NOW)).thenReturn(1);
         UUID ticketId = UUID.randomUUID();
         when(ticketClient.issue(booking)).thenReturn(new TicketInfo(ticketId));
 
@@ -104,7 +105,7 @@ class BookingServiceTest {
     void ticketServiceDownLeavesBookingPendingForRetry() {
         Booking booking = pendingBooking();
         when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
-        when(bookingRepository.attachPayment(1L, 9L, NOW)).thenReturn(1);
+        when(bookingRepository.attachPayment(1L, 9L, NOW.minusSeconds(30), NOW)).thenReturn(1);
         when(ticketClient.issue(booking)).thenThrow(new ServiceUnavailableException("TICKET_SERVICE_UNAVAILABLE", "x"));
 
         assertThatThrownBy(() -> bookingService.confirm(1L, 9L)).isInstanceOf(ServiceUnavailableException.class);
@@ -120,12 +121,33 @@ class BookingServiceTest {
         ReflectionTestUtils.setField(confirmedMeanwhile, "ticketId", UUID.randomUUID());
         when(bookingRepository.findById(1L)).thenReturn(Optional.of(pending))
                 .thenReturn(Optional.of(confirmedMeanwhile));
-        when(bookingRepository.attachPayment(1L, 9L, NOW)).thenReturn(0);
+        when(bookingRepository.attachPayment(1L, 9L, NOW.minusSeconds(30), NOW)).thenReturn(0);
 
         var response = bookingService.confirm(1L, 9L);
 
         assertThat(response.status()).isEqualTo(BookingStatus.CONFIRMED);
         verify(seatClient, never()).sell(any(), any());
+    }
+
+    @Test
+    void holdTimeoutReleasesPossibleHold() {
+        when(seatClient.hold(eq(5L), any(), any()))
+                .thenThrow(new ServiceUnavailableException("SEAT_SERVICE_UNAVAILABLE", "timeout"));
+
+        assertThatThrownBy(() -> bookingService.create("u1", 5L)).isInstanceOf(ServiceUnavailableException.class);
+        verify(seatClient).releaseQuietly(eq(5L), any());
+    }
+
+    @Test
+    void ticketConflictAfterSellIsRetryableNotRefundable() {
+        Booking booking = pendingBooking();
+        when(bookingRepository.findById(1L)).thenReturn(Optional.of(booking));
+        when(bookingRepository.attachPayment(1L, 9L, NOW.minusSeconds(30), NOW)).thenReturn(1);
+        when(ticketClient.issue(booking)).thenThrow(new ConflictException("TICKET_BOOKING_MISMATCH", "x"));
+
+        assertThatThrownBy(() -> bookingService.confirm(1L, 9L))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasFieldOrPropertyWithValue("code", "TICKET_ISSUE_FAILED");
     }
 
     private static Booking pendingBooking() {

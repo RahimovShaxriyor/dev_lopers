@@ -46,7 +46,7 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
 
     /**
      * Payment-service starts confirmation: attach the payment so that the booking can no longer be
-     * cancelled or expired. Allowed once (before expiry) or again with the same payment (retry).
+     * cancelled or expired. Allowed once (before expiry + grace) or again with the same payment (retry).
      */
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
@@ -57,9 +57,10 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
                 b.version = b.version + 1
             where b.id = :id
               and b.status = uz.devlopers.booking.entity.BookingStatus.PENDING
-              and ((b.paymentId is null and b.expiresAt > :now) or b.paymentId = :paymentId)
+              and ((b.paymentId is null and b.expiresAt > :notExpiredAfter) or b.paymentId = :paymentId)
             """)
-    int attachPayment(@Param("id") Long id, @Param("paymentId") Long paymentId, @Param("now") Instant now);
+    int attachPayment(@Param("id") Long id, @Param("paymentId") Long paymentId,
+                      @Param("notExpiredAfter") Instant notExpiredAfter, @Param("now") Instant now);
 
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)

@@ -115,5 +115,9 @@ class EventControllerIntegrationTest {
         mockMvc.perform(get("/api/events").param("size", "1000"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        // a huge page number must be a 400, not a 500 (page * size overflow)
+        mockMvc.perform(get("/api/events").param("page", "99999999").param("size", "100"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 }

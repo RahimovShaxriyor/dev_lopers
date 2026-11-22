@@ -105,14 +105,16 @@ sequenceDiagram
 |---|---|
 | Повтор `POST /api/payments` с тем же `Idempotency-Key` | Возвращается тот же платёж (200), повторного списания нет |
 | Тот же ключ для другой брони | `422 IDEMPOTENCY_KEY_REUSED` |
-| Оплата прошла, booking-service недоступен | `503 BOOKING_CONFIRMATION_PENDING`; повтор с тем же ключом завершает подтверждение |
+| Оплата прошла, booking-service недоступен | `503 BOOKING_CONFIRMATION_PENDING`; `PaymentConfirmationRetryJob` (каждые 30 с) сам повторяет подтверждение, клиент тоже может повторить запрос с тем же ключом |
+| Место продано, но билет не выпущен | booking отвечает `503 TICKET_ISSUE_FAILED` (повторяемая ошибка, не возврат); retry-job завершает подтверждение |
+| Таймаут при hold места | booking освобождает возможный hold по своему токену и отвечает 503 |
 | Оплата прошла, но бронь истекла / место потеряно | Mock-возврат, платёж `REFUNDED` с причиной (`BOOKING_EXPIRED`) |
 | Не удалось сохранить бронь после hold | Место освобождается (компенсация) |
 | Бронь не оплачена вовремя | `BookingExpiryJob` (каждые 30 с, grace 30 с) → `EXPIRED` + release места; `SeatHoldExpiryJob` (тот же grace) освобождает просроченные hold |
 | Сервис недоступен для gateway | `503 SERVICE_UNAVAILABLE` в том же JSON-формате |
 
 HTTP-вызовы никогда не выполняются внутри транзакции БД. Таймауты клиентов: connect 2 с, read 5 с
-(payment→booking — 15 с, т.к. подтверждение вызывает seat и ticket).
+(booking→seat/ticket — 10 с, т.к. seat сам вызывает event; payment→booking — 15 с, т.к. подтверждение вызывает seat и ticket).
 
 ## Структура сервиса
 
@@ -126,5 +128,5 @@ uz.devlopers.<service>
 ├── mapper       entity → DTO
 ├── exception    ApiException + GlobalExceptionHandler (Problem Details)
 ├── config       Clock, RestClient, планировщик
-└── client       HTTP-клиенты других сервисов (booking, payment, seat)
+└── client       HTTP-клиенты других сервисов (seat: EventClient; booking: SeatClient, TicketClient; payment: BookingClient)
 ```

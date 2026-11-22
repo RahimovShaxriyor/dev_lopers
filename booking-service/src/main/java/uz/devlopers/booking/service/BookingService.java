@@ -18,8 +18,10 @@ import uz.devlopers.booking.client.TicketInfo;
 import uz.devlopers.booking.dto.BookingResponse;
 import uz.devlopers.booking.entity.Booking;
 import uz.devlopers.booking.entity.BookingStatus;
+import uz.devlopers.booking.exception.ApiException;
 import uz.devlopers.booking.exception.ConflictException;
 import uz.devlopers.booking.exception.NotFoundException;
+import uz.devlopers.booking.exception.ServiceUnavailableException;
 import uz.devlopers.booking.mapper.BookingMapper;
 import uz.devlopers.booking.repository.BookingRepository;
 
@@ -45,6 +47,7 @@ public class BookingService {
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
     private final Duration holdDuration;
+    private final Duration expiryGrace;
 
     public BookingService(BookingRepository bookingRepository,
                           BookingMapper bookingMapper,
@@ -52,7 +55,8 @@ public class BookingService {
                           TicketClient ticketClient,
                           TransactionTemplate transactionTemplate,
                           Clock clock,
-                          @Value("${booking.hold-duration:PT10M}") Duration holdDuration) {
+                          @Value("${booking.hold-duration:PT10M}") Duration holdDuration,
+                          @Value("${booking.expiry.grace:PT30S}") Duration expiryGrace) {
         this.bookingRepository = bookingRepository;
         this.bookingMapper = bookingMapper;
         this.seatClient = seatClient;
@@ -60,13 +64,21 @@ public class BookingService {
         this.transactionTemplate = transactionTemplate;
         this.clock = clock;
         this.holdDuration = holdDuration;
+        this.expiryGrace = expiryGrace;
     }
 
     public BookingResponse create(String userId, Long seatId) {
         Instant now = clock.instant();
         UUID holdToken = UUID.randomUUID();
         // 1. Ask seat-service to hold the seat. Concurrent requests: only one gets it, the rest get 409.
-        SeatHold hold = seatClient.hold(seatId, holdToken, now.plus(holdDuration));
+        SeatHold hold;
+        try {
+            hold = seatClient.hold(seatId, holdToken, now.plus(holdDuration));
+        } catch (ServiceUnavailableException e) {
+            // timeout: seat-service may still have completed the hold -> release it by our token
+            seatClient.releaseQuietly(seatId, holdToken);
+            throw e;
+        }
 
         // 2. Save the booking. If saving fails, give the seat back.
         try {
@@ -136,7 +148,8 @@ public class BookingService {
 
         Instant now = clock.instant();
         // 1. Attach the payment. From now on cancel and the expiry job leave this booking alone.
-        if (bookingRepository.attachPayment(id, paymentId, now) == 0) {
+        //    The grace period lets a payment that started right before the deadline finish.
+        if (bookingRepository.attachPayment(id, paymentId, now.minus(expiryGrace), now) == 0) {
             Booking current = findBooking(id);
             if (current.getStatus() == BookingStatus.CONFIRMED && paymentId.equals(current.getPaymentId())) {
                 // a parallel retry with the same payment finished first: this is a success, not an error
@@ -154,8 +167,17 @@ public class BookingService {
                     "Booking " + id + " expired: the seat is no longer held (" + e.getCode() + ")");
         }
 
-        // 3. Issue the ticket and mark the booking as confirmed.
-        TicketInfo ticket = ticketClient.issue(booking);
+        // 3. Issue the ticket and mark the booking as confirmed. The seat is already sold, so any error
+        //    here must be retryable (503), never a 404/409 that would make payment-service refund.
+        TicketInfo ticket;
+        try {
+            ticket = ticketClient.issue(booking);
+        } catch (ServiceUnavailableException e) {
+            throw e;
+        } catch (ApiException e) {
+            throw new ServiceUnavailableException("TICKET_ISSUE_FAILED",
+                    "Seat is sold but the ticket could not be issued yet (" + e.getCode() + "), retry later");
+        }
         bookingRepository.markConfirmed(id, paymentId, ticket.id(), clock.instant());
         log.info("Booking {} confirmed with payment {}, ticket {}", id, paymentId, ticket.id());
         return bookingMapper.toResponse(findBooking(id));
@@ -185,7 +207,8 @@ public class BookingService {
                     "Booking " + booking.getId() + " is being paid by payment " + booking.getPaymentId());
         }
         if (booking.getStatus() == BookingStatus.EXPIRED
-                || (booking.getStatus() == BookingStatus.PENDING && !booking.getExpiresAt().isAfter(now))) {
+                || (booking.getStatus() == BookingStatus.PENDING
+                    && !booking.getExpiresAt().isAfter(now.minus(expiryGrace)))) {
             return new ConflictException("BOOKING_EXPIRED", "Booking " + booking.getId() + " has expired");
         }
         return new ConflictException("BOOKING_NOT_PENDING",

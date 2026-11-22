@@ -113,26 +113,37 @@ public class PaymentService {
         return paymentMapper.toResponse(payment);
     }
 
+    /** Used by {@link PaymentConfirmationRetryJob}: finishes confirmation of a charged payment. */
+    public void retryConfirmation(Payment payment) {
+        try {
+            confirmBooking(payment);
+        } catch (ServiceUnavailableException e) {
+            log.info("Payment {}: booking {} still cannot be confirmed, will retry", payment.getId(),
+                    payment.getBookingId());
+        }
+    }
+
     private Payment confirmBooking(Payment payment) {
         try {
             bookingClient.confirmBooking(payment.getBookingId(), payment.getId());
-            payment.setBookingConfirmed(true);
-            return save(payment);
+            paymentRepository.markBookingConfirmed(payment.getId(), clock.instant());
         } catch (ConflictException | NotFoundException e) {
-            // the booking can no longer be confirmed (expired, cancelled, seat lost): give the money back
-            paymentProvider.refund(payment.getProviderReference(), payment.getAmountMinor(), payment.getCurrency());
-            payment.setStatus(PaymentStatus.REFUNDED);
-            payment.setFailureReason(e.getCode());
-            log.warn("Payment {} refunded: booking {} rejected confirmation with {}",
-                    payment.getId(), payment.getBookingId(), e.getCode());
-            return save(payment);
+            // the booking can no longer be confirmed (expired, cancelled, seat lost): give the money back.
+            // Only the request that switches the status refunds, so parallel retries never refund twice.
+            if (paymentRepository.markRefunded(payment.getId(), e.getCode(), clock.instant()) == 1) {
+                paymentProvider.refund(payment.getProviderReference(), payment.getAmountMinor(),
+                        payment.getCurrency());
+                log.warn("Payment {} refunded: booking {} rejected confirmation with {}",
+                        payment.getId(), payment.getBookingId(), e.getCode());
+            }
         } catch (ServiceUnavailableException e) {
             log.warn("Payment {} succeeded but booking {} is not confirmed yet: {}",
                     payment.getId(), payment.getBookingId(), e.getMessage());
             throw new ServiceUnavailableException("BOOKING_CONFIRMATION_PENDING",
                     "Payment " + payment.getId() + " succeeded but the booking could not be confirmed yet. "
-                            + "Retry the same request with the same Idempotency-Key.");
+                            + "It will be retried automatically; you can also retry with the same Idempotency-Key.");
         }
+        return paymentRepository.findById(payment.getId()).orElseThrow();
     }
 
     private void checkPayable(BookingInfo booking, String userId) {
