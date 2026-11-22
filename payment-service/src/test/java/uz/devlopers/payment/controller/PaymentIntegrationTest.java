@@ -184,6 +184,18 @@ class PaymentIntegrationTest {
     }
 
     @Test
+    void failedRetryMovesPaymentToEndOfQueue() throws Exception {
+        doThrow(new ServiceUnavailableException("BOOKING_SERVICE_UNAVAILABLE", "down"))
+                .when(bookingClient).confirmBooking(eq(bookingId), anyLong());
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success").andExpect(status().isServiceUnavailable());
+        Instant before = paymentRepository.findById(paymentIdForBooking()).orElseThrow().getUpdatedAt();
+
+        retryJob.retryUnconfirmedPayments();
+
+        assertThat(paymentRepository.findById(paymentIdForBooking()).orElseThrow().getUpdatedAt()).isAfter(before);
+    }
+
+    @Test
     void backgroundJobRefundsOnlyOnce() throws Exception {
         doThrow(new ServiceUnavailableException("BOOKING_SERVICE_UNAVAILABLE", "down"))
                 .when(bookingClient).confirmBooking(eq(bookingId), anyLong());

@@ -118,6 +118,7 @@ public class PaymentService {
         try {
             confirmBooking(payment);
         } catch (ServiceUnavailableException e) {
+            paymentRepository.markRetryAttempt(payment.getId(), clock.instant());
             log.info("Payment {}: booking {} still cannot be confirmed, will retry", payment.getId(),
                     payment.getBookingId());
         }

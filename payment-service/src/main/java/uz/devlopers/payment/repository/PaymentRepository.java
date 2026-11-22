@@ -55,4 +55,16 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
               and p.bookingConfirmed = false
             """)
     int markRefunded(@Param("id") Long id, @Param("reason") String reason, @Param("now") Instant now);
+
+    /** Moves a payment to the end of the retry queue after a failed attempt (round-robin retries). */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Payment p
+            set p.updatedAt = :now
+            where p.id = :id
+              and p.status = uz.devlopers.payment.entity.PaymentStatus.SUCCESS
+              and p.bookingConfirmed = false
+            """)
+    int markRetryAttempt(@Param("id") Long id, @Param("now") Instant now);
 }
