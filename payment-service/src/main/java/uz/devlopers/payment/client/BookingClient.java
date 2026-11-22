@@ -5,8 +5,8 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
-import uz.devlopers.payment.exception.DownstreamErrors;
-import uz.devlopers.payment.exception.ServiceUnavailableException;
+import uz.devlopers.common.exception.DownstreamErrors;
+import uz.devlopers.common.exception.ServiceUnavailableException;
 
 /** HTTP client for booking-service internal API (/internal/bookings/**). */
 @Component

@@ -5,13 +5,13 @@ import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import uz.devlopers.common.exception.ConflictException;
+import uz.devlopers.common.exception.NotFoundException;
 import uz.devlopers.ticket.dto.IssueTicketRequest;
 import uz.devlopers.ticket.dto.TicketResponse;
 import uz.devlopers.ticket.dto.TicketValidationResponse;
 import uz.devlopers.ticket.entity.Ticket;
 import uz.devlopers.ticket.entity.TicketStatus;
-import uz.devlopers.ticket.exception.ConflictException;
-import uz.devlopers.ticket.exception.NotFoundException;
 import uz.devlopers.ticket.mapper.TicketMapper;
 import uz.devlopers.ticket.repository.TicketRepository;
 

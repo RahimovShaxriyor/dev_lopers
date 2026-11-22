@@ -7,11 +7,15 @@ import java.time.Instant;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record EventSummary(Long id, String status, Instant startsAt) {
 
+    private static final String PUBLISHED = "PUBLISHED";
+    private static final String CANCELLED = "CANCELLED";
+    private static final String COMPLETED = "COMPLETED";
+
     public boolean isFinal() {
-        return "CANCELLED".equals(status) || "COMPLETED".equals(status);
+        return CANCELLED.equals(status) || COMPLETED.equals(status);
     }
 
     public boolean isBookableAt(Instant now) {
-        return "PUBLISHED".equals(status) && startsAt != null && startsAt.isAfter(now);
+        return PUBLISHED.equals(status) && startsAt != null && startsAt.isAfter(now);
     }
 }

@@ -20,15 +20,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import uz.devlopers.common.exception.ConflictException;
 import uz.devlopers.seat.TestcontainersConfiguration;
-import uz.devlopers.seat.dto.CreateSeatsRequest;
 import uz.devlopers.seat.client.EventClient;
+import uz.devlopers.seat.dto.CreateSeatsRequest;
 import uz.devlopers.seat.dto.EventSummary;
 import uz.devlopers.seat.dto.HoldSeatRequest;
 import uz.devlopers.seat.dto.SeatItem;
 import uz.devlopers.seat.entity.Seat;
 import uz.devlopers.seat.entity.SeatStatus;
-import uz.devlopers.seat.exception.ConflictException;
 import uz.devlopers.seat.repository.SeatRepository;
 
 /** Many users try to hold the same seat at the same moment: only one may win. */
@@ -36,7 +36,7 @@ import uz.devlopers.seat.repository.SeatRepository;
 @Import(TestcontainersConfiguration.class)
 class SeatHoldConcurrencyIntegrationTest {
 
-    private static final int USERS = 20;
+    private static final int USERS = 100;
 
     @Autowired
     private SeatService seatService;

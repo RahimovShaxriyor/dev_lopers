@@ -20,16 +20,16 @@ public class PaymentConfirmationRetryJob {
     private static final int BATCH_SIZE = 50;
 
     private final PaymentRepository paymentRepository;
-    private final PaymentService paymentService;
+    private final PaymentConfirmationService paymentConfirmationService;
     private final Clock clock;
     private final Duration minAge;
 
     public PaymentConfirmationRetryJob(PaymentRepository paymentRepository,
-                                       PaymentService paymentService,
+                                       PaymentConfirmationService paymentConfirmationService,
                                        Clock clock,
                                        @Value("${payment.confirmation-retry.min-age:PT30S}") Duration minAge) {
         this.paymentRepository = paymentRepository;
-        this.paymentService = paymentService;
+        this.paymentConfirmationService = paymentConfirmationService;
         this.clock = clock;
         this.minAge = minAge;
     }
@@ -37,7 +37,7 @@ public class PaymentConfirmationRetryJob {
     @Scheduled(fixedDelayString = "${payment.confirmation-retry.interval:PT30S}")
     public void retryUnconfirmedPayments() {
         for (Payment payment : paymentRepository.findUnconfirmed(clock.instant().minus(minAge), Limit.of(BATCH_SIZE))) {
-            paymentService.retryConfirmation(payment);
+            paymentConfirmationService.retryConfirmation(payment);
         }
     }
 }

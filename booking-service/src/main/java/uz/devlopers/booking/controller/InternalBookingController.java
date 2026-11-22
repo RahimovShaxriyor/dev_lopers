@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import uz.devlopers.booking.dto.BookingResponse;
 import uz.devlopers.booking.dto.ConfirmBookingRequest;
+import uz.devlopers.booking.service.BookingConfirmationService;
 import uz.devlopers.booking.service.BookingService;
 
 /** Service-to-service API used by payment-service; not routed by the gateway. */
@@ -17,9 +18,12 @@ import uz.devlopers.booking.service.BookingService;
 public class InternalBookingController {
 
     private final BookingService bookingService;
+    private final BookingConfirmationService bookingConfirmationService;
 
-    public InternalBookingController(BookingService bookingService) {
+    public InternalBookingController(BookingService bookingService,
+                                     BookingConfirmationService bookingConfirmationService) {
         this.bookingService = bookingService;
+        this.bookingConfirmationService = bookingConfirmationService;
     }
 
     @GetMapping("/{id}")
@@ -29,6 +33,6 @@ public class InternalBookingController {
 
     @PostMapping("/{id}/confirm")
     public BookingResponse confirm(@PathVariable Long id, @Valid @RequestBody ConfirmBookingRequest request) {
-        return bookingService.confirm(id, request.paymentId());
+        return bookingConfirmationService.confirm(id, request.paymentId());
     }
 }

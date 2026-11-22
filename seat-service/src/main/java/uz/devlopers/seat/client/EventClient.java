@@ -4,9 +4,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import uz.devlopers.common.exception.NotFoundException;
+import uz.devlopers.common.exception.ServiceUnavailableException;
 import uz.devlopers.seat.dto.EventSummary;
-import uz.devlopers.seat.exception.NotFoundException;
-import uz.devlopers.seat.exception.ServiceUnavailableException;
 
 /** Calls event-service over HTTP. Seat-service never reads event-service's database directly. */
 @Component

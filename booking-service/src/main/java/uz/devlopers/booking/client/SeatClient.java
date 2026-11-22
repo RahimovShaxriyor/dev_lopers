@@ -10,8 +10,8 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
-import uz.devlopers.booking.exception.DownstreamErrors;
-import uz.devlopers.booking.exception.ServiceUnavailableException;
+import uz.devlopers.common.exception.DownstreamErrors;
+import uz.devlopers.common.exception.ServiceUnavailableException;
 
 /** HTTP client for seat-service internal API (/internal/seats/**). */
 @Component

@@ -19,7 +19,7 @@ GitHub Actions.
 | `ticket-service` | 8085 | Электронные билеты, QR-токен, проверка билета | `ticket_db` |
 
 Подробнее: [docs/architecture.md](docs/architecture.md) · API: [docs/api.md](docs/api.md) ·
-План: [docs/development-plan.md](docs/development-plan.md) · Примеры запросов: [docs/http/](docs/http/)
+План: [docs/development-plan.md](docs/development-plan.md) · Тесты: [docs/testing.md](docs/testing.md) · ADR: [docs/decisions/](docs/decisions/) · Примеры запросов: [docs/http/](docs/http/)
 
 ## Требования
 
@@ -86,7 +86,7 @@ ID в примере подставьте из ответов. Тестовые 
 ```
 
 Integration-тесты поднимают настоящий PostgreSQL через Testcontainers. Ключевой тест конкурентности:
-`seat-service/.../SeatHoldConcurrencyIntegrationTest` — 20 потоков одновременно бронируют одно место,
+`seat-service/.../SeatHoldConcurrencyIntegrationTest` — 100 потоков одновременно бронируют одно место,
 успешен ровно один.
 
 ## Запуск одного сервиса из IDE
@@ -102,10 +102,11 @@ Integration-тесты поднимают настоящий PostgreSQL чере
 Dev_lopers/
 ├── pom.xml                 родительский Maven POM (multi-module)
 ├── mvnw, .mvn/             Maven Wrapper
+├── common/                 общий технический код MVC-сервисов (ошибки, Clock, RestClient) — без бизнес-логики
 ├── api-gateway/            Spring Cloud Gateway
 ├── event-service/          ┐
 ├── seat-service/           │  каждый сервис: controller, service, repository, entity,
-├── booking-service/        │  dto, mapper, exception, config (+ client для HTTP-клиентов),
+├── booking-service/        │  dto, mapper, config, client (HTTP-клиенты соседних сервисов),
 ├── payment-service/        │  Flyway-миграции в src/main/resources/db/migration,
 ├── ticket-service/         ┘  Dockerfile
 ├── infra/postgres/init/    создание баз и пользователей при первом старте PostgreSQL

@@ -31,8 +31,8 @@ import uz.devlopers.booking.client.SeatClient;
 import uz.devlopers.booking.client.SeatHold;
 import uz.devlopers.booking.client.TicketClient;
 import uz.devlopers.booking.client.TicketInfo;
-import uz.devlopers.booking.exception.ConflictException;
 import uz.devlopers.booking.service.BookingExpiryJob;
+import uz.devlopers.common.exception.ConflictException;
 
 /** Real PostgreSQL; seat-service and ticket-service are replaced with Mockito mocks. */
 @SpringBootTest(properties = {"booking.scheduling.enabled=false", "booking.expiry.grace=PT0S"})

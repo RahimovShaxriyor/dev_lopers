@@ -17,13 +17,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import uz.devlopers.common.exception.ConflictException;
+import uz.devlopers.common.exception.NotFoundException;
 import uz.devlopers.event.dto.CreateEventRequest;
 import uz.devlopers.event.dto.EventResponse;
 import uz.devlopers.event.dto.UpdateEventRequest;
 import uz.devlopers.event.entity.Event;
 import uz.devlopers.event.entity.EventStatus;
-import uz.devlopers.event.exception.ConflictException;
-import uz.devlopers.event.exception.NotFoundException;
 import uz.devlopers.event.mapper.EventMapper;
 import uz.devlopers.event.repository.EventRepository;
 

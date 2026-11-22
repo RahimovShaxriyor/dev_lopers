@@ -7,6 +7,7 @@ WORKDIR /workspace
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
 # Maven needs every module's pom.xml to read the reactor
+COPY common/pom.xml common/
 COPY api-gateway/pom.xml api-gateway/
 COPY event-service/pom.xml event-service/
 COPY seat-service/pom.xml seat-service/

@@ -7,7 +7,7 @@
 | Maven multi-module, Maven Wrapper, Java 21, Spring Boot 4.1.3, Spring Cloud 2025.1.5 | готово | `./mvnw verify` |
 | event-service: создание, список, просмотр, изменение мероприятий | готово | `EventControllerIntegrationTest` |
 | seat-service: места, доступность, hold/sell/release, истечение hold | готово | `SeatControllerIntegrationTest` |
-| Защита от двойного бронирования | готово | `SeatHoldConcurrencyIntegrationTest` (20 потоков → 1 успех), smoke-тест (10 запросов → 1×201, 9×409) |
+| Защита от двойного бронирования | готово | `SeatHoldConcurrencyIntegrationTest` (100 потоков → 1 успех), smoke-тест (10 запросов → 1×201, 9×409) |
 | booking-service: создание, просмотр, отмена, подтверждение, истечение | готово | `BookingIntegrationTest`, `BookingServiceTest` |
 | payment-service: mock-провайдер, идемпотентность, возврат | готово | `PaymentIntegrationTest` (в т.ч. 8 параллельных запросов с одним ключом → 1 списание) |
 | ticket-service: билет, QR-токен, проверка | готово | `TicketControllerIntegrationTest` |
@@ -29,6 +29,19 @@
 - Статусы билета `USED`/`CANCELLED` есть в модели, но пока нет API для прохода на мероприятие (check-in).
 - Сообщения ошибок на английском, клиент ориентируется на `code` (переводы uz/ru/en — позже).
 - Нет списка «мои брони / мои билеты».
+
+## Дорожная карта production readiness (утверждена 2026-11-22)
+
+| Этап | Содержание | Статус |
+|---|---|---|
+| 1. Audit & Stabilization | перепроверка, SOLID-аудит, модуль `common`, разделение сервисов, 100-поточный тест, ADR | выполнен |
+| 2. Security | identity-service, JWT RS256/JWKS, refresh-ротация, RBAC, Redis rate limit, security-тесты | следующий |
+| 3. Reliability | RabbitMQ, Transactional Outbox, идемпотентные consumers, DLQ | ожидает |
+| 4. Business | организаторы, категории, поиск, мои брони/билеты, возврат оплаченной брони, check-in | ожидает |
+| 5. Frontend | React + TS + Vite, 14 страниц, uz/ru/en | ожидает |
+| 6. Production | мониторинг, backup, CI, CONTRIBUTING/шаблоны, нагрузочные тесты | ожидает |
+
+Ниже — исходный план этапа 1 (часть пунктов войдёт в этапы 2–6).
 
 ## Этап 2 — безопасность и надёжность
 

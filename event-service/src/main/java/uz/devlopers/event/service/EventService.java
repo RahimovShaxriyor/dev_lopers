@@ -7,14 +7,14 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import uz.devlopers.common.exception.ConflictException;
+import uz.devlopers.common.exception.NotFoundException;
 import uz.devlopers.event.dto.CreateEventRequest;
 import uz.devlopers.event.dto.EventResponse;
 import uz.devlopers.event.dto.PageResponse;
 import uz.devlopers.event.dto.UpdateEventRequest;
 import uz.devlopers.event.entity.Event;
 import uz.devlopers.event.entity.EventStatus;
-import uz.devlopers.event.exception.ConflictException;
-import uz.devlopers.event.exception.NotFoundException;
 import uz.devlopers.event.mapper.EventMapper;
 import uz.devlopers.event.repository.EventRepository;
 

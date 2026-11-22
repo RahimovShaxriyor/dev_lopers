@@ -7,4 +7,10 @@ import java.time.Instant;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record BookingInfo(Long id, String userId, long amountMinor, String currency, String status,
                           Instant expiresAt) {
+
+    private static final String PENDING = "PENDING";
+
+    public boolean isPending() {
+        return PENDING.equals(status);
+    }
 }

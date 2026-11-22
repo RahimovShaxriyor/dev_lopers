@@ -40,6 +40,8 @@ flowchart LR
 | D5 | Spring Boot 4.1.3 + Spring Cloud 2025.1.5 | Официальная совместимость 2025.1.x: Boot `>=4.0.0 <4.2.0-M1` (start.spring.io) |
 | D6 | Деньги — `long` в тийинах, время — UTC `timestamptz` | Нет ошибок округления и часовых поясов |
 
+Подробные решения — в [docs/decisions/](decisions/).
+
 ## Защита от одновременного бронирования (D2)
 
 ```sql
@@ -61,7 +63,7 @@ PostgreSQL блокирует строку на время `UPDATE`. Второ�
 3. **payment-service**: `UNIQUE (idempotency_key)` и `UNIQUE (booking_id) WHERE status IN ('PENDING','SUCCESS')`.
 4. **ticket-service**: `UNIQUE (booking_id)` — ровно один билет на бронь.
 
-Проверено тестами: 20 параллельных hold в `SeatHoldConcurrencyIntegrationTest` (успех ровно 1) и
+Проверено тестами: 100 параллельных hold в `SeatHoldConcurrencyIntegrationTest` (успех ровно 1) и
 10 параллельных бронирований через gateway в `scripts/e2e-smoke.sh` (1 × 201, 9 × 409).
 
 ## Сквозной сценарий
@@ -117,6 +119,11 @@ sequenceDiagram
 HTTP-вызовы никогда не выполняются внутри транзакции БД. Таймауты клиентов: connect 2 с, read 5 с
 (booking→seat/ticket — 10 с, т.к. seat сам вызывает event; payment→booking — 15 с, т.к. подтверждение вызывает seat и ticket).
 
+## Модуль common
+
+Технический код, общий для MVC-сервисов (без бизнес-логики): исключения и `GlobalExceptionHandler` (Problem Details),
+`Clock`, `DownstreamErrors`, `RestClients`. Подключается автоматически (auto-configuration). См. [ADR 0005](decisions/0005-common-module.md).
+
 ## Структура сервиса
 
 ```
@@ -127,7 +134,6 @@ uz.devlopers.<service>
 ├── entity       JPA-сущности (наружу не отдаются)
 ├── dto          request/response records с Bean Validation
 ├── mapper       entity → DTO
-├── exception    ApiException + GlobalExceptionHandler (Problem Details)
-├── config       Clock, RestClient, планировщик
+├── config       RestClient-бины, планировщик
 └── client       HTTP-клиенты других сервисов (seat: EventClient; booking: SeatClient, TicketClient; payment: BookingClient)
 ```

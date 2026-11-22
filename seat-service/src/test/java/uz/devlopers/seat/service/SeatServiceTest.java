@@ -21,15 +21,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import uz.devlopers.seat.dto.CreateSeatsRequest;
+import uz.devlopers.common.exception.ApiException;
+import uz.devlopers.common.exception.ConflictException;
 import uz.devlopers.seat.client.EventClient;
+import uz.devlopers.seat.dto.CreateSeatsRequest;
 import uz.devlopers.seat.dto.EventSummary;
 import uz.devlopers.seat.dto.HoldSeatRequest;
 import uz.devlopers.seat.dto.SeatItem;
 import uz.devlopers.seat.entity.Seat;
 import uz.devlopers.seat.entity.SeatStatus;
-import uz.devlopers.seat.exception.ApiException;
-import uz.devlopers.seat.exception.ConflictException;
 import uz.devlopers.seat.mapper.SeatMapper;
 import uz.devlopers.seat.repository.SeatRepository;
 

@@ -20,6 +20,7 @@
     <description>Ticket Booking microservices (Dev_lopers)</description>
 
     <modules>
+        <module>common</module>
         <module>api-gateway</module>
         <module>event-service</module>
         <module>seat-service</module>
