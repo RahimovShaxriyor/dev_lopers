@@ -24,14 +24,15 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
             select s from Seat s
             where s.eventId = :eventId
               and (s.status = uz.devlopers.seat.entity.SeatStatus.AVAILABLE
-                   or (s.status = uz.devlopers.seat.entity.SeatStatus.HELD and s.heldUntil < :now))
+                   or (s.status = uz.devlopers.seat.entity.SeatStatus.HELD and s.heldUntil < :expiredBefore))
             order by s.rowLabel, s.seatNumber
             """)
-    List<Seat> findAvailable(@Param("eventId") Long eventId, @Param("now") Instant now);
+    List<Seat> findAvailable(@Param("eventId") Long eventId, @Param("expiredBefore") Instant expiredBefore);
 
     /**
-     * Holds the seat if it is free, its old hold expired, or it is already held with the same token
-     * (so a retried request is safe). Returns the number of updated rows: 1 = success, 0 = not available.
+     * Holds the seat if it is free, its old hold expired before {@code expiredBefore} (deadline + grace),
+     * or it is already held with the same token (so a retried request is safe).
+     * Returns the number of updated rows: 1 = success, 0 = not available.
      */
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
@@ -45,10 +46,10 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
             where s.id = :seatId
               and (s.status = uz.devlopers.seat.entity.SeatStatus.AVAILABLE
                    or (s.status = uz.devlopers.seat.entity.SeatStatus.HELD
-                       and (s.heldUntil < :now or s.holdToken = :token)))
+                       and (s.heldUntil < :expiredBefore or s.holdToken = :token)))
             """)
-    int hold(@Param("seatId") Long seatId, @Param("token") UUID token,
-             @Param("heldUntil") Instant heldUntil, @Param("now") Instant now);
+    int hold(@Param("seatId") Long seatId, @Param("token") UUID token, @Param("heldUntil") Instant heldUntil,
+             @Param("expiredBefore") Instant expiredBefore, @Param("now") Instant now);
 
     /** Marks a held seat as sold. Only the holder (same token) can do it. Retrying is safe. */
     @Transactional
@@ -81,7 +82,7 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
             """)
     int release(@Param("seatId") Long seatId, @Param("token") UUID token, @Param("now") Instant now);
 
-    /** Background cleanup: returns all expired holds to AVAILABLE. */
+    /** Background cleanup: returns holds that expired before {@code expiredBefore} to AVAILABLE. */
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
@@ -92,7 +93,7 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
                 s.updatedAt = :now,
                 s.version = s.version + 1
             where s.status = uz.devlopers.seat.entity.SeatStatus.HELD
-              and s.heldUntil < :now
+              and s.heldUntil < :expiredBefore
             """)
-    int releaseExpiredHolds(@Param("now") Instant now);
+    int releaseExpiredHolds(@Param("expiredBefore") Instant expiredBefore, @Param("now") Instant now);
 }

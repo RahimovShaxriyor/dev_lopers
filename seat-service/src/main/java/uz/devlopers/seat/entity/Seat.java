@@ -58,10 +58,10 @@ public class Seat {
     @Column(nullable = false)
     private long version;
 
-    /** A HELD seat whose hold time has passed is treated as available. */
-    public boolean isAvailableAt(Instant now) {
+    /** A HELD seat whose hold ended before {@code expiredBefore} is treated as available. */
+    public boolean isAvailableAt(Instant expiredBefore) {
         return status == SeatStatus.AVAILABLE
-                || (status == SeatStatus.HELD && heldUntil != null && heldUntil.isBefore(now));
+                || (status == SeatStatus.HELD && heldUntil != null && heldUntil.isBefore(expiredBefore));
     }
 
     public Long getId() {

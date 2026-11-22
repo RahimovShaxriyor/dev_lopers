@@ -30,6 +30,9 @@ seat:
   max-hold-duration: PT30M
   # How often expired holds are returned to AVAILABLE.
   hold-cleanup-interval: PT30S
+  # A hold is treated as expired (seat can be taken / cleaned up) only this long after its deadline,
+  # so a payment that started right before the deadline can still finish. Keep equal to booking.expiry.grace.
+  hold-grace: PT30S
 
 management:
   endpoints:

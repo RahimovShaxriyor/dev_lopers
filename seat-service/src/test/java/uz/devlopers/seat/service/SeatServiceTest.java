@@ -49,7 +49,7 @@ class SeatServiceTest {
     @BeforeEach
     void setUp() {
         seatService = new SeatService(seatRepository, new SeatMapper(), eventClient,
-                Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofMinutes(30));
+                Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofMinutes(30), Duration.ofSeconds(30));
     }
 
     @Test
@@ -67,7 +67,7 @@ class SeatServiceTest {
         Seat seat = seat(5L);
         when(seatRepository.findById(1L)).thenReturn(Optional.of(seat));
         when(eventClient.getEvent(5L)).thenReturn(new EventSummary(5L, "PUBLISHED", NOW.plus(Duration.ofDays(1))));
-        when(seatRepository.hold(eq(1L), any(), any(), eq(NOW))).thenReturn(0);
+        when(seatRepository.hold(eq(1L), any(), any(), eq(NOW.minusSeconds(30)), eq(NOW))).thenReturn(0);
 
         assertThatThrownBy(() -> seatService.hold(1L, new HoldSeatRequest(UUID.randomUUID(), NOW.plusSeconds(60))))
                 .isInstanceOf(ConflictException.class)
@@ -81,7 +81,7 @@ class SeatServiceTest {
 
         assertThatThrownBy(() -> seatService.hold(1L, new HoldSeatRequest(UUID.randomUUID(), NOW.plusSeconds(60))))
                 .hasFieldOrPropertyWithValue("code", "EVENT_NOT_BOOKABLE");
-        verify(seatRepository, never()).hold(anyLong(), any(), any(), any());
+        verify(seatRepository, never()).hold(anyLong(), any(), any(), any(), any());
     }
 
     @Test

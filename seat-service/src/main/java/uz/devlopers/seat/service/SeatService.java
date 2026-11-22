@@ -38,17 +38,20 @@ public class SeatService {
     private final EventClient eventClient;
     private final Clock clock;
     private final Duration maxHoldDuration;
+    private final Duration holdGrace;
 
     public SeatService(SeatRepository seatRepository,
                        SeatMapper seatMapper,
                        EventClient eventClient,
                        Clock clock,
-                       @Value("${seat.max-hold-duration:PT30M}") Duration maxHoldDuration) {
+                       @Value("${seat.max-hold-duration:PT30M}") Duration maxHoldDuration,
+                       @Value("${seat.hold-grace:PT30S}") Duration holdGrace) {
         this.seatRepository = seatRepository;
         this.seatMapper = seatMapper;
         this.eventClient = eventClient;
         this.clock = clock;
         this.maxHoldDuration = maxHoldDuration;
+        this.holdGrace = holdGrace;
     }
 
     /** Not @Transactional on purpose: the HTTP call to event-service must not keep a DB connection open. */
@@ -76,7 +79,7 @@ public class SeatService {
 
         try {
             return seatRepository.saveAllAndFlush(seats).stream()
-                    .map(seat -> seatMapper.toResponse(seat, now))
+                    .map(seat -> seatMapper.toResponse(seat, expiredBefore()))
                     .toList();
         } catch (DataIntegrityViolationException e) {
             throw new ConflictException("SEAT_ALREADY_EXISTS",
@@ -86,22 +89,22 @@ public class SeatService {
 
     @Transactional(readOnly = true)
     public List<SeatResponse> listSeats(Long eventId, boolean availableOnly) {
-        Instant now = clock.instant();
+        Instant expiredBefore = expiredBefore();
         List<Seat> seats = availableOnly
-                ? seatRepository.findAvailable(eventId, now)
+                ? seatRepository.findAvailable(eventId, expiredBefore)
                 : seatRepository.findByEventIdOrderByRowLabelAscSeatNumberAsc(eventId);
-        return seats.stream().map(seat -> seatMapper.toResponse(seat, now)).toList();
+        return seats.stream().map(seat -> seatMapper.toResponse(seat, expiredBefore)).toList();
     }
 
     @Transactional(readOnly = true)
     public SeatResponse getSeat(Long seatId) {
-        return seatMapper.toResponse(findSeat(seatId), clock.instant());
+        return seatMapper.toResponse(findSeat(seatId), expiredBefore());
     }
 
     @Transactional(readOnly = true)
     public SeatAvailabilityResponse getAvailability(Long seatId) {
         Seat seat = findSeat(seatId);
-        SeatResponse view = seatMapper.toResponse(seat, clock.instant());
+        SeatResponse view = seatMapper.toResponse(seat, expiredBefore());
         return new SeatAvailabilityResponse(seat.getId(), seat.getEventId(),
                 view.status() == SeatStatus.AVAILABLE, view.status());
     }
@@ -123,7 +126,7 @@ public class SeatService {
                     "Event " + event.id() + " is not open for booking (status " + event.status() + ")");
         }
 
-        int updated = seatRepository.hold(seatId, request.holdToken(), request.heldUntil(), now);
+        int updated = seatRepository.hold(seatId, request.holdToken(), request.heldUntil(), now.minus(holdGrace), now);
         if (updated == 0) {
             throw new ConflictException("SEAT_NOT_AVAILABLE", "Seat " + seatId + " is not available");
         }
@@ -137,7 +140,7 @@ public class SeatService {
             throw new ConflictException("SEAT_HOLD_MISMATCH",
                     "Seat " + seatId + " is not held with the given token");
         }
-        return seatMapper.toResponse(findSeat(seatId), clock.instant());
+        return seatMapper.toResponse(findSeat(seatId), expiredBefore());
     }
 
     /** Idempotent: releasing a seat that is no longer held by this token does nothing. */
@@ -146,8 +149,17 @@ public class SeatService {
         seatRepository.release(seatId, holdToken, clock.instant());
     }
 
+    /** Background cleanup of holds whose time (plus grace) is over. */
     public int releaseExpiredHolds() {
-        return seatRepository.releaseExpiredHolds(clock.instant());
+        return seatRepository.releaseExpiredHolds(expiredBefore(), clock.instant());
+    }
+
+    /**
+     * A hold is treated as expired only {@code holdGrace} after its deadline (same rule as booking-service's
+     * expiry grace). This keeps the seat for a payment that started right before the deadline.
+     */
+    private Instant expiredBefore() {
+        return clock.instant().minus(holdGrace);
     }
 
     private Seat findSeat(Long seatId) {

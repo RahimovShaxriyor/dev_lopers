@@ -10,8 +10,9 @@ import uz.devlopers.seat.entity.SeatStatus;
 @Component
 public class SeatMapper {
 
-    public SeatResponse toResponse(Seat seat, Instant now) {
-        boolean expiredHold = seat.getStatus() == SeatStatus.HELD && seat.isAvailableAt(now);
+    /** @param expiredBefore holds that ended before this moment are shown as AVAILABLE */
+    public SeatResponse toResponse(Seat seat, Instant expiredBefore) {
+        boolean expiredHold = seat.getStatus() == SeatStatus.HELD && seat.isAvailableAt(expiredBefore);
         return new SeatResponse(
                 seat.getId(),
                 seat.getEventId(),

@@ -47,8 +47,11 @@ UPDATE seats
 SET status = 'HELD', hold_token = :token, held_until = :until, version = version + 1
 WHERE id = :seatId
   AND (status = 'AVAILABLE'
-       OR (status = 'HELD' AND (held_until < now OR hold_token = :token)));
+       OR (status = 'HELD' AND (held_until < :now - grace OR hold_token = :token)));
 ```
+
+`grace` (30 с, `seat.hold-grace` = `booking.expiry.grace`): истёкший hold считается свободным только через 30 с
+после дедлайна. Так оплата, начатая за секунду до дедлайна, успевает продать место, а не получает возврат.
 
 PostgreSQL блокирует строку на время `UPDATE`. Второй параллельный запрос ждёт, затем заново проверяет `WHERE`
 и обновляет 0 строк → сервис отвечает `409 SEAT_NOT_AVAILABLE`. Уровни защиты:
@@ -105,7 +108,7 @@ sequenceDiagram
 | Оплата прошла, booking-service недоступен | `503 BOOKING_CONFIRMATION_PENDING`; повтор с тем же ключом завершает подтверждение |
 | Оплата прошла, но бронь истекла / место потеряно | Mock-возврат, платёж `REFUNDED` с причиной (`BOOKING_EXPIRED`) |
 | Не удалось сохранить бронь после hold | Место освобождается (компенсация) |
-| Бронь не оплачена вовремя | `BookingExpiryJob` (каждые 30 с, grace 30 с) → `EXPIRED` + release места; `SeatHoldExpiryJob` освобождает просроченные hold |
+| Бронь не оплачена вовремя | `BookingExpiryJob` (каждые 30 с, grace 30 с) → `EXPIRED` + release места; `SeatHoldExpiryJob` (тот же grace) освобождает просроченные hold |
 | Сервис недоступен для gateway | `503 SERVICE_UNAVAILABLE` в том же JSON-формате |
 
 HTTP-вызовы никогда не выполняются внутри транзакции БД. Таймауты клиентов: connect 2 с, read 5 с

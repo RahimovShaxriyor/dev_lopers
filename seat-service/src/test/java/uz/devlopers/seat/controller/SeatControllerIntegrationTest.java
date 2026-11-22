@@ -123,11 +123,29 @@ class SeatControllerIntegrationTest {
     void expiredHoldCanBeTakenByAnotherBooking() throws Exception {
         long seatId = createSeat("D", 1, 100);
         Instant past = Instant.now().minus(1, ChronoUnit.MINUTES);
-        // simulate an old hold that already expired
-        seatRepository.hold(seatId, UUID.randomUUID(), past, past.minus(10, ChronoUnit.MINUTES));
+        // simulate an old hold that expired a minute ago (longer than the 30s grace)
+        Instant longAgo = past.minus(10, ChronoUnit.MINUTES);
+        seatRepository.hold(seatId, UUID.randomUUID(), past, longAgo, longAgo);
 
         mockMvc.perform(get("/api/seats/{id}", seatId)).andExpect(jsonPath("$.status").value("AVAILABLE"));
         hold(seatId, UUID.randomUUID(), Instant.now().plus(5, ChronoUnit.MINUTES)).andExpect(status().isOk());
+    }
+
+    @Test
+    void holdInGracePeriodStillBelongsToItsBooking() throws Exception {
+        long seatId = createSeat("D", 2, 100);
+        UUID owner = UUID.randomUUID();
+        Instant justExpired = Instant.now().minus(5, ChronoUnit.SECONDS);
+        Instant longAgo = justExpired.minus(10, ChronoUnit.MINUTES);
+        // the deadline passed 5 seconds ago: still inside the 30s grace
+        seatRepository.hold(seatId, owner, justExpired, longAgo, longAgo);
+
+        mockMvc.perform(get("/api/seats/{id}", seatId)).andExpect(jsonPath("$.status").value("HELD"));
+        hold(seatId, UUID.randomUUID(), Instant.now().plus(5, ChronoUnit.MINUTES))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SEAT_NOT_AVAILABLE"));
+        // the payment that started before the deadline can still buy the seat
+        tokenCall(seatId, "sell", owner).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SOLD"));
     }
 
     @Test
