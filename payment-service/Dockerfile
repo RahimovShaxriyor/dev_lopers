@@ -1,0 +1,27 @@
+# syntax=docker/dockerfile:1
+# Build context is the repository root:  docker build -f payment-service/Dockerfile .
+
+# ---- build stage: compile only this module (and its parents) with the Maven Wrapper ----
+FROM eclipse-temurin:21-jdk AS build
+WORKDIR /workspace
+COPY .mvn .mvn
+COPY mvnw pom.xml ./
+# Maven needs every module's pom.xml to read the reactor
+COPY api-gateway/pom.xml api-gateway/
+COPY event-service/pom.xml event-service/
+COPY seat-service/pom.xml seat-service/
+COPY booking-service/pom.xml booking-service/
+COPY payment-service/pom.xml payment-service/
+COPY ticket-service/pom.xml ticket-service/
+COPY payment-service/src payment-service/src
+# The cache mount keeps downloaded dependencies between builds of all services
+RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q -pl payment-service -am package -DskipTests
+
+# ---- runtime stage: small JRE image, non-root user ----
+FROM eclipse-temurin:21-jre-alpine
+RUN addgroup -S app && adduser -S app -G app
+WORKDIR /app
+COPY --from=build /workspace/payment-service/target/payment-service-0.1.0-SNAPSHOT.jar app.jar
+USER app
+EXPOSE 8084
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]
