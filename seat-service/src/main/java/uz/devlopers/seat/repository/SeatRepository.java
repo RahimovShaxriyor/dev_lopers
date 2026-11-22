@@ -1,0 +1,98 @@
+package uz.devlopers.seat.repository;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
+import uz.devlopers.seat.entity.Seat;
+
+/**
+ * Seat status changes are done with single atomic UPDATE statements.
+ * PostgreSQL locks the row during UPDATE, so when two transactions try to hold the
+ * same seat, the second one re-checks the WHERE condition after the first commits
+ * and updates 0 rows. "0 rows updated" means "someone else was faster".
+ */
+public interface SeatRepository extends JpaRepository<Seat, Long> {
+
+    List<Seat> findByEventIdOrderByRowLabelAscSeatNumberAsc(Long eventId);
+
+    @Query("""
+            select s from Seat s
+            where s.eventId = :eventId
+              and (s.status = uz.devlopers.seat.entity.SeatStatus.AVAILABLE
+                   or (s.status = uz.devlopers.seat.entity.SeatStatus.HELD and s.heldUntil < :now))
+            order by s.rowLabel, s.seatNumber
+            """)
+    List<Seat> findAvailable(@Param("eventId") Long eventId, @Param("now") Instant now);
+
+    /**
+     * Holds the seat if it is free, its old hold expired, or it is already held with the same token
+     * (so a retried request is safe). Returns the number of updated rows: 1 = success, 0 = not available.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Seat s
+            set s.status = uz.devlopers.seat.entity.SeatStatus.HELD,
+                s.holdToken = :token,
+                s.heldUntil = :heldUntil,
+                s.updatedAt = :now,
+                s.version = s.version + 1
+            where s.id = :seatId
+              and (s.status = uz.devlopers.seat.entity.SeatStatus.AVAILABLE
+                   or (s.status = uz.devlopers.seat.entity.SeatStatus.HELD
+                       and (s.heldUntil < :now or s.holdToken = :token)))
+            """)
+    int hold(@Param("seatId") Long seatId, @Param("token") UUID token,
+             @Param("heldUntil") Instant heldUntil, @Param("now") Instant now);
+
+    /** Marks a held seat as sold. Only the holder (same token) can do it. Retrying is safe. */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Seat s
+            set s.status = uz.devlopers.seat.entity.SeatStatus.SOLD,
+                s.heldUntil = null,
+                s.updatedAt = :now,
+                s.version = s.version + 1
+            where s.id = :seatId
+              and s.holdToken = :token
+              and s.status in (uz.devlopers.seat.entity.SeatStatus.HELD, uz.devlopers.seat.entity.SeatStatus.SOLD)
+            """)
+    int sell(@Param("seatId") Long seatId, @Param("token") UUID token, @Param("now") Instant now);
+
+    /** Releases a held seat. Only the holder (same token) can do it. A sold seat is never released. */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Seat s
+            set s.status = uz.devlopers.seat.entity.SeatStatus.AVAILABLE,
+                s.holdToken = null,
+                s.heldUntil = null,
+                s.updatedAt = :now,
+                s.version = s.version + 1
+            where s.id = :seatId
+              and s.holdToken = :token
+              and s.status = uz.devlopers.seat.entity.SeatStatus.HELD
+            """)
+    int release(@Param("seatId") Long seatId, @Param("token") UUID token, @Param("now") Instant now);
+
+    /** Background cleanup: returns all expired holds to AVAILABLE. */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Seat s
+            set s.status = uz.devlopers.seat.entity.SeatStatus.AVAILABLE,
+                s.holdToken = null,
+                s.heldUntil = null,
+                s.updatedAt = :now,
+                s.version = s.version + 1
+            where s.status = uz.devlopers.seat.entity.SeatStatus.HELD
+              and s.heldUntil < :now
+            """)
+    int releaseExpiredHolds(@Param("now") Instant now);
+}

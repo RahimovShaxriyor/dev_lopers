@@ -1,0 +1,80 @@
+package uz.devlopers.event.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import uz.devlopers.event.dto.CreateEventRequest;
+import uz.devlopers.event.dto.EventResponse;
+import uz.devlopers.event.dto.UpdateEventRequest;
+import uz.devlopers.event.entity.Event;
+import uz.devlopers.event.entity.EventStatus;
+import uz.devlopers.event.exception.ConflictException;
+import uz.devlopers.event.exception.NotFoundException;
+import uz.devlopers.event.mapper.EventMapper;
+import uz.devlopers.event.repository.EventRepository;
+
+@ExtendWith(MockitoExtension.class)
+class EventServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-22T10:00:00Z");
+
+    @Mock
+    private EventRepository eventRepository;
+
+    private EventService eventService;
+
+    @BeforeEach
+    void setUp() {
+        eventService = new EventService(eventRepository, new EventMapper(), Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    @Test
+    void createDefaultsToDraftAndConvertsTimeToUtc() {
+        when(eventRepository.save(any(Event.class))).thenAnswer(inv -> inv.getArgument(0));
+        OffsetDateTime startsAt = OffsetDateTime.parse("2026-12-20T19:00:00+05:00");
+
+        EventResponse response = eventService.create(
+                new CreateEventRequest("  Jazz  ", null, "Tashkent", startsAt, null));
+
+        assertThat(response.status()).isEqualTo(EventStatus.DRAFT);
+        assertThat(response.title()).isEqualTo("Jazz");
+        assertThat(response.startsAt()).isEqualTo(Instant.parse("2026-12-20T14:00:00Z"));
+        assertThat(response.createdAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void getMissingEventThrowsNotFound() {
+        when(eventRepository.findById(42L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> eventService.get(42L))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("42");
+    }
+
+    @Test
+    void finalStatusCannotBeChanged() {
+        Event event = new Event();
+        event.setStatus(EventStatus.COMPLETED);
+        when(eventRepository.findById(1L)).thenReturn(Optional.of(event));
+
+        UpdateEventRequest request = new UpdateEventRequest("T", null, "V",
+                OffsetDateTime.parse("2026-12-20T19:00:00+05:00"), EventStatus.PUBLISHED);
+
+        assertThatThrownBy(() -> eventService.update(1L, request)).isInstanceOf(ConflictException.class);
+        verify(eventRepository, never()).saveAndFlush(any());
+    }
+}

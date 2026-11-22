@@ -1,0 +1,192 @@
+package uz.devlopers.seat.controller;
+
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import uz.devlopers.seat.TestcontainersConfiguration;
+import uz.devlopers.seat.dto.EventSummary;
+import uz.devlopers.seat.repository.SeatRepository;
+import uz.devlopers.seat.service.EventClient;
+
+@SpringBootTest(properties = "seat.scheduling.enabled=false")
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration.class)
+class SeatControllerIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private SeatRepository seatRepository;
+
+    @MockitoBean
+    private EventClient eventClient;
+
+    private long eventId;
+
+    @BeforeEach
+    void setUp() {
+        eventId = ThreadLocalRandom.current().nextLong(1_000, 1_000_000_000);
+        when(eventClient.getEvent(anyLong())).thenAnswer(inv -> new EventSummary(inv.getArgument(0), "PUBLISHED",
+                Instant.now().plus(10, ChronoUnit.DAYS)));
+    }
+
+    @Test
+    void createListAndCheckAvailability() throws Exception {
+        long seatId = createSeat("A", 1, 15_000_000);
+
+        mockMvc.perform(get("/api/seats").param("eventId", String.valueOf(eventId)).param("availableOnly", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].priceMinor").value(15_000_000))
+                .andExpect(jsonPath("$[0].currency").value("UZS"));
+
+        mockMvc.perform(get("/api/seats/{id}/availability", seatId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(true));
+    }
+
+    @Test
+    void duplicateSeatReturns409() throws Exception {
+        createSeat("A", 1, 100);
+        createSeatRequest("A", 1, 100)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SEAT_ALREADY_EXISTS"));
+    }
+
+    @Test
+    void holdSellAndReleaseLifecycle() throws Exception {
+        long seatId = createSeat("B", 7, 5_000_000);
+        UUID token = UUID.randomUUID();
+        Instant until = Instant.now().plus(10, ChronoUnit.MINUTES);
+
+        hold(seatId, token, until)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.holdToken").value(token.toString()))
+                .andExpect(jsonPath("$.priceMinor").value(5_000_000));
+
+        // a retry with the same token is safe
+        hold(seatId, token, until).andExpect(status().isOk());
+
+        // another booking cannot take the seat
+        hold(seatId, UUID.randomUUID(), until)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SEAT_NOT_AVAILABLE"));
+
+        // only the holder can sell
+        tokenCall(seatId, "sell", UUID.randomUUID())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SEAT_HOLD_MISMATCH"));
+        tokenCall(seatId, "sell", token)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SOLD"));
+
+        // a sold seat is never released
+        tokenCall(seatId, "release", token).andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/seats/{id}", seatId))
+                .andExpect(jsonPath("$.status").value("SOLD"));
+    }
+
+    @Test
+    void releaseMakesSeatAvailableAgain() throws Exception {
+        long seatId = createSeat("C", 1, 100);
+        UUID token = UUID.randomUUID();
+        hold(seatId, token, Instant.now().plus(5, ChronoUnit.MINUTES)).andExpect(status().isOk());
+
+        tokenCall(seatId, "release", token).andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/seats/{id}/availability", seatId))
+                .andExpect(jsonPath("$.available").value(true))
+                .andExpect(jsonPath("$.status").value("AVAILABLE"));
+    }
+
+    @Test
+    void expiredHoldCanBeTakenByAnotherBooking() throws Exception {
+        long seatId = createSeat("D", 1, 100);
+        Instant past = Instant.now().minus(1, ChronoUnit.MINUTES);
+        // simulate an old hold that already expired
+        seatRepository.hold(seatId, UUID.randomUUID(), past, past.minus(10, ChronoUnit.MINUTES));
+
+        mockMvc.perform(get("/api/seats/{id}", seatId)).andExpect(jsonPath("$.status").value("AVAILABLE"));
+        hold(seatId, UUID.randomUUID(), Instant.now().plus(5, ChronoUnit.MINUTES)).andExpect(status().isOk());
+    }
+
+    @Test
+    void holdIsRejectedForEventThatIsNotOpen() throws Exception {
+        long seatId = createSeat("E", 1, 100);
+        when(eventClient.getEvent(eventId)).thenReturn(new EventSummary(eventId, "CANCELLED",
+                Instant.now().plus(1, ChronoUnit.DAYS)));
+
+        hold(seatId, UUID.randomUUID(), Instant.now().plus(5, ChronoUnit.MINUTES))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EVENT_NOT_BOOKABLE"));
+    }
+
+    @Test
+    void holdTimeMustBeInTheFuture() throws Exception {
+        long seatId = createSeat("F", 1, 100);
+        hold(seatId, UUID.randomUUID(), Instant.now().minus(1, ChronoUnit.MINUTES))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_HOLD_TIME"));
+    }
+
+    @Test
+    void negativePriceIsRejected() throws Exception {
+        createSeatRequest("G", 1, -5)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void unknownSeatReturns404() throws Exception {
+        mockMvc.perform(get("/api/seats/{id}", 987_654_321L))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SEAT_NOT_FOUND"));
+    }
+
+    private long createSeat(String row, int number, long priceMinor) throws Exception {
+        String response = createSeatRequest(row, number, priceMinor)
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(response, "$[0].id")).longValue();
+    }
+
+    private ResultActions createSeatRequest(String row, int number, long priceMinor) throws Exception {
+        String body = """
+                {"eventId":%d,"seats":[{"rowLabel":"%s","seatNumber":%d,"priceMinor":%d}]}
+                """.formatted(eventId, row, number, priceMinor);
+        return mockMvc.perform(post("/api/seats").contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions hold(long seatId, UUID token, Instant until) throws Exception {
+        String body = """
+                {"holdToken":"%s","heldUntil":"%s"}
+                """.formatted(token, until);
+        return mockMvc.perform(post("/internal/seats/{id}/hold", seatId)
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions tokenCall(long seatId, String action, UUID token) throws Exception {
+        return mockMvc.perform(post("/internal/seats/{id}/" + action, seatId)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"holdToken\":\"" + token + "\"}"));
+    }
+}
