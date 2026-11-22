@@ -21,8 +21,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Errors produced by the gateway itself (unknown route, service down, timeout) are returned
- * in the same Problem Details shape as the services use: {type,title,status,detail,instance,code,timestamp}.
- * Error responses coming FROM a service are passed through unchanged (they already have this shape).
+ * in the same Problem Details shape as the services use: {title,status,detail,instance,code,timestamp}.
+ * Error responses coming FROM a service are passed through unchanged (they already have this shape)..
  * Order -2 runs before Spring Boot's default handler (-1).
  */
 @Component
@@ -50,7 +50,6 @@ public class GatewayErrorHandler implements ErrorWebExceptionHandler {
         }
 
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("type", "about:blank");
         body.put("title", error.status().getReasonPhrase());
         body.put("status", error.status().value());
         body.put("detail", error.detail());

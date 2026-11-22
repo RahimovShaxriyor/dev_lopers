@@ -49,6 +49,17 @@
 
     <build>
         <plugins>
+            <!-- Compiler warnings act as a basic lint: they are shown on every build. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <showWarnings>true</showWarnings>
+                    <compilerArgs>
+                        <arg>-Xlint:all,-processing,-serial</arg>
+                    </compilerArgs>
+                </configuration>
+            </plugin>
             <!-- Exposes ${org.mockito:mockito-core:jar} so Mockito runs as a Java agent (JDK 21+ dynamic agent warning). -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

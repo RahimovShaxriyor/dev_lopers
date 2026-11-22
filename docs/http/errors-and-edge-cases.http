@@ -1,0 +1,35 @@
+### Validation error -> 400 VALIDATION_FAILED with field errors
+POST {{gateway}}/api/events
+Content-Type: application/json
+
+{ "title": "", "venue": "Tashkent", "startsAt": "2020-01-01T10:00:00+05:00" }
+
+### Unknown event -> 404 EVENT_NOT_FOUND
+GET {{gateway}}/api/events/999999999
+
+### Unknown route -> 404 NOT_FOUND (from gateway)
+GET {{gateway}}/api/unknown
+
+### Internal API is not exposed -> 404
+POST {{gateway}}/internal/seats/1/hold
+Content-Type: application/json
+
+{}
+
+### Missing X-User-Id -> 400 BAD_REQUEST
+POST {{gateway}}/api/bookings
+Content-Type: application/json
+
+{ "seatId": 1 }
+
+### Declined card (mock) -> 201 with status FAILED, reason CARD_DECLINED
+POST {{gateway}}/api/payments
+Content-Type: application/json
+X-User-Id: alice
+Idempotency-Key: {{$uuid}}
+
+{ "bookingId": 1, "cardToken": "tok_fail" }
+
+### Cancel a pending booking (idempotent)
+POST {{gateway}}/api/bookings/1/cancel
+X-User-Id: alice

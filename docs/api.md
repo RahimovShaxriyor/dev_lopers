@@ -1,0 +1,153 @@
+# API
+
+Все внешние запросы идут через gateway: `http://localhost:8080` (порт задаётся `GATEWAY_HOST_PORT`).
+Готовые запросы для IntelliJ HTTP Client / VS Code REST Client: [docs/http/](http/).
+
+Общие правила:
+
+- JSON, UTF-8. Время — ISO-8601. В ответах всегда UTC (`2026-12-22T12:00:00Z`), на вход можно со смещением (`+05:00`).
+- Деньги — целые числа в минимальных единицах: `priceMinor`/`amountMinor` в тийинах (`15000000` = 150 000 сум).
+- Пользователь — заголовок `X-User-Id` (временно, до появления JWT).
+- Примеры ответов ниже получены с работающей системы.
+
+## Формат ошибок
+
+Все ошибки (сервисов и самого gateway) — Problem Details (RFC 9457) + поле `code`:
+
+```json
+{
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Request validation failed",
+  "instance": "/api/events",
+  "code": "VALIDATION_FAILED",
+  "timestamp": "2026-11-22T12:35:21.038976794Z",
+  "errors": { "title": "must not be blank", "startsAt": "must not be null" }
+}
+```
+
+Клиент должен опираться на `status` и `code`, а не на текст `detail`.
+
+| HTTP | code | Когда |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` | Неверные поля (`errors` — по полям) |
+| 400 | `BAD_REQUEST` | Некорректный JSON, нет обязательного заголовка, неверный тип параметра |
+| 404 | `NOT_FOUND` | Нет такого пути (gateway или сервис) |
+| 404 | `EVENT_NOT_FOUND`, `SEAT_NOT_FOUND`, `BOOKING_NOT_FOUND`, `PAYMENT_NOT_FOUND`, `TICKET_NOT_FOUND` | Нет ресурса (чужие бронь/платёж тоже дают 404) |
+| 409 | см. по сервисам | Нарушено бизнес-правило / конкурентный конфликт |
+| 409 | `CONCURRENT_MODIFICATION` | Ресурс изменён параллельным запросом — повторите |
+| 422 | `IDEMPOTENCY_KEY_REUSED` | `Idempotency-Key` уже использован для другого запроса |
+| 503 | `SERVICE_UNAVAILABLE`, `*_SERVICE_UNAVAILABLE` | Сервис недоступен |
+| 503 | `BOOKING_CONFIRMATION_PENDING` | Оплата прошла, бронь ещё не подтверждена — повторите тот же запрос |
+| 504 | `GATEWAY_TIMEOUT` | Сервис не ответил вовремя |
+| 500 | `INTERNAL_ERROR` | Непредвиденная ошибка |
+
+## Events — `/api/events`
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| POST | `/api/events` | 201 + `Location` |
+| GET | `/api/events?status=PUBLISHED&page=0&size=20` | 200, страница (size ≤ 100), сортировка по `startsAt` |
+| GET | `/api/events/{id}` | 200 / 404 |
+| PUT | `/api/events/{id}` | 200 (полное обновление) / 409 `EVENT_STATUS_FINAL` |
+
+Создание (`status` необязателен, по умолчанию `DRAFT`; `startsAt` должен быть в будущем):
+
+```json
+{"title":"Jazz Night","description":"Live jazz","venue":"Tashkent","startsAt":"2027-01-20T19:00:00+05:00","status":"PUBLISHED"}
+```
+
+Ответ:
+
+```json
+{"id":1,"title":"Jazz Night Tashkent","description":"Live jazz evening with local bands","venue":"Turkiston Palace, Tashkent","startsAt":"2026-12-22T12:00:00Z","status":"PUBLISHED","createdAt":"2026-11-22T12:31:02.003148Z","updatedAt":"2026-11-22T12:31:02.003148Z"}
+```
+
+Список: `{"items":[...],"page":0,"size":20,"totalElements":3,"totalPages":1}`.
+
+Статусы: `DRAFT`, `PUBLISHED` (можно бронировать), `CANCELLED`, `COMPLETED` (финальные — изменить статус нельзя).
+
+## Seats — `/api/seats`
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| POST | `/api/seats` | 201, список созданных мест / 409 `SEAT_ALREADY_EXISTS`, `EVENT_NOT_OPEN` / 400 `DUPLICATE_SEAT_IN_REQUEST` |
+| GET | `/api/seats?eventId=1&availableOnly=true` | 200, список мест мероприятия |
+| GET | `/api/seats/{id}` | 200 / 404 |
+| GET | `/api/seats/{id}/availability` | 200 |
+
+Создание (до 500 мест за запрос, `currency` по умолчанию `UZS`):
+
+```json
+{"eventId":1,"seats":[{"rowLabel":"A","seatNumber":1,"priceMinor":15000000},{"rowLabel":"A","seatNumber":2,"priceMinor":15000000}]}
+```
+
+Место: `{"id":1,"eventId":1,"rowLabel":"A","seatNumber":1,"priceMinor":20000000,"currency":"UZS","status":"AVAILABLE","heldUntil":null}`
+
+Доступность: `{"seatId":1,"eventId":1,"available":true,"status":"AVAILABLE"}`
+
+`status` — эффективный: просроченный hold показывается как `AVAILABLE`.
+
+## Bookings — `/api/bookings` (заголовок `X-User-Id` обязателен)
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| POST | `/api/bookings` `{"seatId":21}` | 201 `PENDING` / 409 `SEAT_NOT_AVAILABLE`, `EVENT_NOT_BOOKABLE`, `SEAT_ALREADY_BOOKED` / 404 `SEAT_NOT_FOUND` |
+| GET | `/api/bookings/{id}` | 200 (только своя бронь, иначе 404) |
+| POST | `/api/bookings/{id}/cancel` | 200 `CANCELLED` (повтор безопасен) / 409 `BOOKING_NOT_CANCELLABLE` |
+
+```json
+{"id":1,"userId":"alice","eventId":4,"seatId":21,"amountMinor":15000000,"currency":"UZS","status":"CONFIRMED","expiresAt":"2026-11-22T12:42:29.046724Z","paymentId":1,"ticketId":"57394ca9-564f-4a4d-9db8-a55f99aca0c6","createdAt":"2026-11-22T12:32:29.046724Z","updatedAt":"2026-11-22T12:32:30.066521Z"}
+```
+
+Неоплаченная бронь держит место `BOOKING_HOLD_DURATION` (по умолчанию 10 минут), затем становится `EXPIRED`.
+Отменить можно только `PENDING`-бронь, по которой ещё не началась оплата.
+
+## Payments — `/api/payments` (заголовки `X-User-Id` и `Idempotency-Key` обязательны)
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| POST | `/api/payments` `{"bookingId":1,"cardToken":"tok_success"}` | 201 новый платёж / 200 повтор с тем же ключом |
+| GET | `/api/payments/{id}` | 200 (только свой платёж) |
+
+Сумма берётся из брони, клиент её не передаёт. Mock-провайдер: `tok_fail` — отказ (`FAILED`, `CARD_DECLINED`),
+любой другой токен — успех. Ошибки: 404 `BOOKING_NOT_FOUND`, 409 `BOOKING_NOT_PAYABLE`, `BOOKING_EXPIRED`,
+`PAYMENT_ALREADY_EXISTS`, 422 `IDEMPOTENCY_KEY_REUSED`, 503 `BOOKING_CONFIRMATION_PENDING`.
+
+```json
+{"id":1,"bookingId":1,"amountMinor":15000000,"currency":"UZS","status":"SUCCESS","providerReference":"mock_7396a721-8fb1-4768-b0c3-33e6bee4f4af","failureReason":null,"bookingConfirmed":true,"createdAt":"2026-11-22T12:32:29.593444Z","updatedAt":"2026-11-22T12:32:30.076566Z"}
+```
+
+`status`: `PENDING`, `SUCCESS`, `FAILED`, `REFUNDED` (если бронь уже нельзя подтвердить — `failureReason` содержит причину).
+
+## Tickets — `/api/tickets`
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| GET | `/api/tickets/{ticketId}` | 200 / 404 |
+| GET | `/api/tickets?bookingId=1` | 200 / 404 |
+| POST | `/api/tickets/validate` `{"qrToken":"..."}` | всегда 200, результат в `valid` |
+
+```json
+{"id":"57394ca9-564f-4a4d-9db8-a55f99aca0c6","bookingId":1,"userId":"alice","eventId":4,"seatId":21,"qrToken":"gbTYbvmcgNTxAo67NbLTsuZZnPbb5szza0FxwGfNjh8","status":"VALID","issuedAt":"2026-11-22T12:32:30.013135Z"}
+```
+
+Проверка: `{"valid":true,"reason":null,"ticketId":"...","status":"VALID","eventId":4,"seatId":21}`;
+неизвестный токен — `{"valid":false,"reason":"UNKNOWN_TOKEN",...}`.
+
+`qrToken` — 256 случайных бит (SecureRandom), Base64URL, 43 символа. Сам QR-код (картинку) строит клиент из этой строки.
+
+## Health
+
+`GET /actuator/health` (а также `/actuator/health/liveness`, `/actuator/health/readiness`) на gateway и каждом сервисе.
+
+## Внутренний API (не доступен через gateway)
+
+| Сервис | Метод и путь | Кто вызывает |
+|---|---|---|
+| seat | `POST /internal/seats/{id}/hold` `{holdToken, heldUntil}` | booking |
+| seat | `POST /internal/seats/{id}/sell` `{holdToken}` | booking |
+| seat | `POST /internal/seats/{id}/release` `{holdToken}` → 204 | booking |
+| ticket | `POST /internal/tickets` `{bookingId,userId,eventId,seatId}` → 201 / 200 | booking |
+| booking | `GET /internal/bookings/{id}` | payment |
+| booking | `POST /internal/bookings/{id}/confirm` `{paymentId}` | payment |

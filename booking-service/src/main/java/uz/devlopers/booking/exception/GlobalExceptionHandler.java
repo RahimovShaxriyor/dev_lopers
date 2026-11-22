@@ -25,7 +25,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * Converts every error into one JSON shape (RFC 9457 Problem Details):
- * {@code {type, title, status, detail, instance, code, timestamp, errors?}}.
+ * {@code {title, status, detail, instance, code, timestamp, errors?} ("type" is omitted when it is about:blank)}.
  * The same shape is used by all services and by the API gateway.
  */
 @RestControllerAdvice

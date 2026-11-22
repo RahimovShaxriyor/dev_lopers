@@ -118,7 +118,8 @@ class BookingServiceTest {
         confirmedMeanwhile.setStatus(BookingStatus.CONFIRMED);
         ReflectionTestUtils.setField(confirmedMeanwhile, "paymentId", 9L);
         ReflectionTestUtils.setField(confirmedMeanwhile, "ticketId", UUID.randomUUID());
-        when(bookingRepository.findById(1L)).thenReturn(Optional.of(pending), Optional.of(confirmedMeanwhile));
+        when(bookingRepository.findById(1L)).thenReturn(Optional.of(pending))
+                .thenReturn(Optional.of(confirmedMeanwhile));
         when(bookingRepository.attachPayment(1L, 9L, NOW)).thenReturn(0);
 
         var response = bookingService.confirm(1L, 9L);

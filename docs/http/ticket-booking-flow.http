@@ -1,0 +1,102 @@
+### 1. Create event
+POST {{gateway}}/api/events
+Content-Type: application/json
+
+{
+  "title": "Jazz Night",
+  "description": "Live jazz evening",
+  "venue": "Turkiston Palace, Tashkent",
+  "startsAt": "2027-01-20T19:00:00+05:00",
+  "status": "PUBLISHED"
+}
+
+> {% client.global.set("eventId", response.body.id); %}
+
+### List published events
+GET {{gateway}}/api/events?status=PUBLISHED&page=0&size=20
+
+### Get event
+GET {{gateway}}/api/events/{{eventId}}
+
+### Update event (full update)
+PUT {{gateway}}/api/events/{{eventId}}
+Content-Type: application/json
+
+{
+  "title": "Jazz Night (extended)",
+  "description": "Live jazz evening, two sets",
+  "venue": "Turkiston Palace, Tashkent",
+  "startsAt": "2027-01-20T19:00:00+05:00",
+  "status": "PUBLISHED"
+}
+
+### 2. Add seats (price in tiyin: 15000000 = 150 000 UZS)
+POST {{gateway}}/api/seats
+Content-Type: application/json
+
+{
+  "eventId": {{eventId}},
+  "seats": [
+    { "rowLabel": "A", "seatNumber": 1, "priceMinor": 15000000 },
+    { "rowLabel": "A", "seatNumber": 2, "priceMinor": 15000000 },
+    { "rowLabel": "B", "seatNumber": 1, "priceMinor": 10000000 }
+  ]
+}
+
+> {% client.global.set("seatId", response.body[0].id); %}
+
+### 3. Available seats
+GET {{gateway}}/api/seats?eventId={{eventId}}&availableOnly=true
+
+### Seat availability
+GET {{gateway}}/api/seats/{{seatId}}/availability
+
+### 4. Book the seat
+POST {{gateway}}/api/bookings
+Content-Type: application/json
+X-User-Id: alice
+
+{ "seatId": {{seatId}} }
+
+> {% client.global.set("bookingId", response.body.id); %}
+
+### Same seat by another user -> 409 SEAT_NOT_AVAILABLE
+POST {{gateway}}/api/bookings
+Content-Type: application/json
+X-User-Id: bob
+
+{ "seatId": {{seatId}} }
+
+### 5-6. Pay (mock provider). Re-sending with the same Idempotency-Key returns the same payment.
+POST {{gateway}}/api/payments
+Content-Type: application/json
+X-User-Id: alice
+Idempotency-Key: {{$uuid}}
+
+{ "bookingId": {{bookingId}}, "cardToken": "tok_success" }
+
+> {% client.global.set("paymentId", response.body.id); %}
+
+### Payment status
+GET {{gateway}}/api/payments/{{paymentId}}
+X-User-Id: alice
+
+### 7. Booking is CONFIRMED and has ticketId
+GET {{gateway}}/api/bookings/{{bookingId}}
+X-User-Id: alice
+
+> {% client.global.set("ticketId", response.body.ticketId); %}
+
+### 8. Get ticket
+GET {{gateway}}/api/tickets/{{ticketId}}
+
+> {% client.global.set("qrToken", response.body.qrToken); %}
+
+### Ticket by booking
+GET {{gateway}}/api/tickets?bookingId={{bookingId}}
+
+### Validate QR token
+POST {{gateway}}/api/tickets/validate
+Content-Type: application/json
+
+{ "qrToken": "{{qrToken}}" }
