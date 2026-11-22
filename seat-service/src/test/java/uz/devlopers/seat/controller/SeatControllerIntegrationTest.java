@@ -23,9 +23,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import uz.devlopers.seat.TestcontainersConfiguration;
+import uz.devlopers.seat.client.EventClient;
 import uz.devlopers.seat.dto.EventSummary;
 import uz.devlopers.seat.repository.SeatRepository;
-import uz.devlopers.seat.service.EventClient;
 
 @SpringBootTest(properties = "seat.scheduling.enabled=false")
 @AutoConfigureMockMvc

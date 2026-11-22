@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import uz.devlopers.seat.dto.CreateSeatsRequest;
+import uz.devlopers.seat.client.EventClient;
 import uz.devlopers.seat.dto.EventSummary;
 import uz.devlopers.seat.dto.HoldSeatRequest;
 import uz.devlopers.seat.dto.SeatAvailabilityResponse;

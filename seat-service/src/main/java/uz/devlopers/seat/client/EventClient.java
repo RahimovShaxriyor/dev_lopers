@@ -1,4 +1,4 @@
-package uz.devlopers.seat.service;
+package uz.devlopers.seat.client;
 
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;

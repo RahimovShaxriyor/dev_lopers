@@ -1,0 +1,121 @@
+package uz.devlopers.booking.repository;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
+import uz.devlopers.booking.entity.Booking;
+
+/**
+ * Every status change is one conditional UPDATE. The WHERE clause is the business rule,
+ * and "0 rows updated" means the rule did not hold (another request changed the booking first).
+ */
+public interface BookingRepository extends JpaRepository<Booking, Long> {
+
+    @Query("""
+            select b from Booking b
+            where b.status = uz.devlopers.booking.entity.BookingStatus.PENDING
+              and b.paymentId is null
+              and b.expiresAt < :threshold
+            order by b.expiresAt
+            """)
+    List<Booking> findExpiredPending(@Param("threshold") Instant threshold, Limit limit);
+
+    /**
+     * Before a new booking for a seat is saved: older PENDING bookings of that seat whose time
+     * is over become EXPIRED (seat-service already gave the seat to the new booking).
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Booking b
+            set b.status = uz.devlopers.booking.entity.BookingStatus.EXPIRED,
+                b.updatedAt = :now,
+                b.version = b.version + 1
+            where b.seatId = :seatId
+              and b.status = uz.devlopers.booking.entity.BookingStatus.PENDING
+              and b.paymentId is null
+              and b.expiresAt < :now
+            """)
+    int expireStaleForSeat(@Param("seatId") Long seatId, @Param("now") Instant now);
+
+    /**
+     * Payment-service starts confirmation: attach the payment so that the booking can no longer be
+     * cancelled or expired. Allowed once (before expiry) or again with the same payment (retry).
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Booking b
+            set b.paymentId = :paymentId,
+                b.updatedAt = :now,
+                b.version = b.version + 1
+            where b.id = :id
+              and b.status = uz.devlopers.booking.entity.BookingStatus.PENDING
+              and ((b.paymentId is null and b.expiresAt > :now) or b.paymentId = :paymentId)
+            """)
+    int attachPayment(@Param("id") Long id, @Param("paymentId") Long paymentId, @Param("now") Instant now);
+
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Booking b
+            set b.status = uz.devlopers.booking.entity.BookingStatus.CONFIRMED,
+                b.ticketId = :ticketId,
+                b.updatedAt = :now,
+                b.version = b.version + 1
+            where b.id = :id
+              and b.status = uz.devlopers.booking.entity.BookingStatus.PENDING
+              and b.paymentId = :paymentId
+            """)
+    int markConfirmed(@Param("id") Long id, @Param("paymentId") Long paymentId,
+                      @Param("ticketId") UUID ticketId, @Param("now") Instant now);
+
+    /** The seat was lost while payment was in progress (hold expired and was taken). */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Booking b
+            set b.status = uz.devlopers.booking.entity.BookingStatus.EXPIRED,
+                b.updatedAt = :now,
+                b.version = b.version + 1
+            where b.id = :id
+              and b.status = uz.devlopers.booking.entity.BookingStatus.PENDING
+              and b.paymentId = :paymentId
+            """)
+    int expireAfterLostSeat(@Param("id") Long id, @Param("paymentId") Long paymentId, @Param("now") Instant now);
+
+    /** Cancel is possible only while PENDING and before a payment was attached. */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Booking b
+            set b.status = uz.devlopers.booking.entity.BookingStatus.CANCELLED,
+                b.updatedAt = :now,
+                b.version = b.version + 1
+            where b.id = :id
+              and b.status = uz.devlopers.booking.entity.BookingStatus.PENDING
+              and b.paymentId is null
+            """)
+    int cancel(@Param("id") Long id, @Param("now") Instant now);
+
+    /** Used by the expiry job; same rule as cancel, but only after the time is over. */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Booking b
+            set b.status = uz.devlopers.booking.entity.BookingStatus.EXPIRED,
+                b.updatedAt = :now,
+                b.version = b.version + 1
+            where b.id = :id
+              and b.status = uz.devlopers.booking.entity.BookingStatus.PENDING
+              and b.paymentId is null
+              and b.expiresAt < :threshold
+            """)
+    int expire(@Param("id") Long id, @Param("threshold") Instant threshold, @Param("now") Instant now);
+}

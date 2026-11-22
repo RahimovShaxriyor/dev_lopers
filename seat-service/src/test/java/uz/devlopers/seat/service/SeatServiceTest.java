@@ -22,6 +22,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uz.devlopers.seat.dto.CreateSeatsRequest;
+import uz.devlopers.seat.client.EventClient;
 import uz.devlopers.seat.dto.EventSummary;
 import uz.devlopers.seat.dto.HoldSeatRequest;
 import uz.devlopers.seat.dto.SeatItem;
