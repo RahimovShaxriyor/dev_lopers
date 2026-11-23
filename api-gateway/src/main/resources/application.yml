@@ -11,8 +11,45 @@ spring:
           httpclient:
             connect-timeout: 2000
             response-timeout: 20s
-          # Only /api/** is routed. Service-to-service endpoints (/internal/**) are NOT reachable from outside.
+          # Only /api/** (and the OpenAPI descriptions under /api-docs/*) is routed. Service-to-service endpoints (/internal/**) are NOT reachable from outside.
           routes:
+            # OpenAPI description of every service, shown together in /swagger-ui.html
+            - id: identity-service-api-docs
+              uri: ${IDENTITY_SERVICE_URL:http://localhost:8086}
+              predicates:
+                - Path=/api-docs/identity
+              filters:
+                - SetPath=/v3/api-docs
+            - id: event-service-api-docs
+              uri: ${EVENT_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api-docs/event
+              filters:
+                - SetPath=/v3/api-docs
+            - id: seat-service-api-docs
+              uri: ${SEAT_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api-docs/seat
+              filters:
+                - SetPath=/v3/api-docs
+            - id: booking-service-api-docs
+              uri: ${BOOKING_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/api-docs/booking
+              filters:
+                - SetPath=/v3/api-docs
+            - id: payment-service-api-docs
+              uri: ${PAYMENT_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/api-docs/payment
+              filters:
+                - SetPath=/v3/api-docs
+            - id: ticket-service-api-docs
+              uri: ${TICKET_SERVICE_URL:http://localhost:8085}
+              predicates:
+                - Path=/api-docs/ticket
+              filters:
+                - SetPath=/v3/api-docs
             - id: identity-service
               uri: ${IDENTITY_SERVICE_URL:http://localhost:8086}
               predicates:
@@ -65,6 +102,30 @@ gateway:
     user:
       replenish-rate: ${RATE_LIMIT_USER_PER_SECOND:20}
       burst-capacity: ${RATE_LIMIT_USER_BURST:40}
+
+# One Swagger UI for the whole system: http://localhost:8080/swagger-ui.html
+# Switch off in production with SPRINGDOC_SWAGGER_UI_ENABLED=false (and SPRINGDOC_API_DOCS_ENABLED=false in services).
+springdoc:
+  api-docs:
+    # serves /v3/api-docs/swagger-config, which tells the UI the list of services below
+    enabled: ${SPRINGDOC_API_DOCS_ENABLED:true}
+  swagger-ui:
+    path: /swagger-ui.html
+    persist-authorization: true
+    urls-primary-name: identity-service
+    urls:
+      - name: identity-service
+        url: /api-docs/identity
+      - name: event-service
+        url: /api-docs/event
+      - name: seat-service
+        url: /api-docs/seat
+      - name: booking-service
+        url: /api-docs/booking
+      - name: payment-service
+        url: /api-docs/payment
+      - name: ticket-service
+        url: /api-docs/ticket
 
 management:
   endpoints:

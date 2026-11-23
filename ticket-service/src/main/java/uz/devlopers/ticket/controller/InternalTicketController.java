@@ -1,5 +1,6 @@
 package uz.devlopers.ticket.controller;
 
+import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
 import java.net.URI;
 import org.springframework.http.ResponseEntity;
@@ -12,6 +13,7 @@ import uz.devlopers.ticket.dto.TicketResponse;
 import uz.devlopers.ticket.service.TicketService;
 
 /** Service-to-service API used by booking-service; not routed by the gateway. */
+@Hidden
 @RestController
 @RequestMapping("/internal/tickets")
 public class InternalTicketController {

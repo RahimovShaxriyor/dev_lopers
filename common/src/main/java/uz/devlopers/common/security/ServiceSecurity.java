@@ -20,7 +20,7 @@ import org.springframework.security.web.SecurityFilterChain;
  * }
  * }</pre>
  *
- * Order of checks: health endpoints are open, then the service rules, then /internal/** needs the
+ * Order of checks: health endpoints and the OpenAPI description are open, then the service rules, then /internal/** needs the
  * SERVICE role, and everything else needs a valid token. No sessions and no cookies: every request
  * carries its own access token, so CSRF protection is not needed.
  */
@@ -42,6 +42,8 @@ public class ServiceSecurity {
                 .authorizeHttpRequests(rules -> {
                     rules.requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info", "/error")
                             .permitAll();
+                    // OpenAPI description (read by the gateway's Swagger UI); switch off with SPRINGDOC_API_DOCS_ENABLED=false
+                    rules.requestMatchers("/v3/api-docs", "/v3/api-docs/**").permitAll();
                     serviceRules.customize(rules);
                     rules.requestMatchers("/internal/**").hasRole(Roles.SERVICE);
                     rules.anyRequest().authenticated();

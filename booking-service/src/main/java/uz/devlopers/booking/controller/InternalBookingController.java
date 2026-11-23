@@ -1,5 +1,6 @@
 package uz.devlopers.booking.controller;
 
+import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -13,6 +14,7 @@ import uz.devlopers.booking.service.BookingConfirmationService;
 import uz.devlopers.booking.service.BookingService;
 
 /** Service-to-service API used by payment-service; not routed by the gateway. */
+@Hidden
 @RestController
 @RequestMapping("/internal/bookings")
 public class InternalBookingController {

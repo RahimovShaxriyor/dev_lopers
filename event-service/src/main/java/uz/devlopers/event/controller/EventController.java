@@ -1,5 +1,6 @@
 package uz.devlopers.event.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -20,6 +21,7 @@ import uz.devlopers.event.dto.UpdateEventRequest;
 import uz.devlopers.event.entity.EventStatus;
 import uz.devlopers.event.service.EventService;
 
+@Tag(name = "Events", description = "Events catalogue")
 @RestController
 @RequestMapping("/api/events")
 public class EventController {

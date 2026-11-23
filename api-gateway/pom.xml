@@ -28,6 +28,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
         </dependency>
+        <!-- One Swagger UI for all services: it reads each service's /v3/api-docs through the gateway -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webflux-ui</artifactId>
+        </dependency>
         <!-- Rate limiting state is kept in Redis, so it works with several gateway instances -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

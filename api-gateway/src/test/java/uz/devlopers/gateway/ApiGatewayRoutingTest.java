@@ -73,6 +73,7 @@ class ApiGatewayRoutingTest {
                     ? "{\"id\":1,\"title\":\"Jazz\"," + seenHeaders(exchange) + "}"
                     : "{\"status\":404,\"code\":\"EVENT_NOT_FOUND\"}");
         });
+        fakeServices.createContext("/v3/api-docs", exchange -> send(exchange, 200, "{\"openapi\":\"3.1.0\"}"));
         fakeServices.createContext("/api/bookings", exchange -> {
             String user = String.valueOf(exchange.getRequestHeaders().getFirst("X-User-Id"));
             BOOKING_HITS.computeIfAbsent(user, key -> new AtomicInteger()).incrementAndGet();
@@ -144,6 +145,20 @@ class ApiGatewayRoutingTest {
                 .expectStatus().isNotFound()
                 .expectBody().jsonPath("$.code").isEqualTo("NOT_FOUND");
         webTestClient.get().uri("/.well-known/jwks.json").exchange().expectStatus().isNotFound();
+    }
+
+    @Test
+    void swaggerUiShowsEveryServiceAndTheirDescriptionsAreRouted() {
+        webTestClient.get().uri("/v3/api-docs/swagger-config").exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.urls.length()").isEqualTo(6)
+                .jsonPath("$.urls[?(@.name == 'booking-service')].url").isEqualTo("/api-docs/booking");
+        webTestClient.get().uri("/api-docs/event").exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.openapi").isEqualTo("3.1.0");
+        webTestClient.get().uri("/swagger-ui.html").exchange()
+                .expectStatus().is3xxRedirection();
     }
 
     @Test
@@ -254,17 +269,18 @@ class ApiGatewayRoutingTest {
         for (int i = 0; i < 6; i++) {
             // "/api/%61uth/login" is routed as /api/auth/login, so it must use the same strict bucket
             String path = i % 2 == 0 ? "/api/auth/login" : "/api/%61uth/login";
-            int status = webTestClient.post().uri(builder -> URI.create(builder.build() + path)).exchange()
-                    .returnResult(String.class).getStatus().value();
-            if (status == 429) {
+            var result = webTestClient.post().uri(builder -> URI.create(builder.build() + path)).exchange()
+                    .expectBody(String.class).returnResult();
+            if (result.getStatus().value() == 429) {
                 limited++;
+                // checked on the 429 itself: a separate request could already get a refilled token
+                org.assertj.core.api.Assertions.assertThat(result.getResponseHeaders().getFirst("Retry-After"))
+                        .isEqualTo("1");
+                org.assertj.core.api.Assertions.assertThat(result.getResponseBody()).contains("\"RATE_LIMITED\"");
             }
         }
+        // burst 3 and 1 token per second: at least 2 of 6 quick requests are rejected
         org.assertj.core.api.Assertions.assertThat(limited).isGreaterThanOrEqualTo(2);
-        webTestClient.post().uri("/api/auth/login").exchange()
-                .expectStatus().isEqualTo(429)
-                .expectHeader().valueEquals("Retry-After", "1")
-                .expectBody().jsonPath("$.code").isEqualTo("RATE_LIMITED");
     }
 
     // ---- helpers ----

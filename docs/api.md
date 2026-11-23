@@ -3,6 +3,14 @@
 Все внешние запросы идут через gateway: `http://localhost:8080` (порт задаётся `GATEWAY_HOST_PORT`).
 Готовые запросы для IntelliJ HTTP Client / VS Code REST Client: [docs/http/](http/).
 
+**Swagger UI:** `http://localhost:8080/swagger-ui.html` — одна страница для всех сервисов.
+- **Как устроено.** Каждый сервис публикует OpenAPI-описание `/v3/api-docs`, gateway отдаёт его как `/api-docs/<сервис>`.
+- **«Try it out».** Запросы уходят через gateway.
+- **Авторизация.** Токен из `POST /api/auth/login` вставляется в «Authorize».
+- **Что не показано.** Внутренние `/internal/**` эндпоинты в описание не попадают.
+- **Production.** Отключается переменными `SPRINGDOC_SWAGGER_UI_ENABLED=false` (gateway)
+  и `SPRINGDOC_API_DOCS_ENABLED=false` (сервисы).
+
 Общие правила:
 
 - JSON, UTF-8. Время — ISO-8601. В ответах всегда UTC (`2026-12-22T12:00:00Z`), на вход можно со смещением (`+05:00`).

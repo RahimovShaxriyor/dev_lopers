@@ -138,6 +138,10 @@ docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d
 - Денежные суммы передаются целыми числами в минимальных единицах (тийинах).
 - Время передаётся в UTC в формате ISO-8601.
 
+Интерактивная документация всех сервисов собрана в одном Swagger UI на gateway:
+**http://localhost:8080/swagger-ui.html**. Сервис выбирается в списке «Select a definition». Чтобы вызывать
+защищённые методы, получите токен через `POST /api/auth/login` и вставьте его в «Authorize».
+
 Полное описание с примерами запросов и ответов — в [docs/api.md](docs/api.md).
 
 ## Безопасность

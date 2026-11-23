@@ -1,2 +1,3 @@
 uz.devlopers.common.config.CommonWebAutoConfiguration
 uz.devlopers.common.security.CommonSecurityAutoConfiguration
+uz.devlopers.common.openapi.CommonOpenApiAutoConfiguration

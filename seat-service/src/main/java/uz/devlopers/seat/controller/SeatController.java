@@ -1,5 +1,6 @@
 package uz.devlopers.seat.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import java.util.List;
@@ -18,6 +19,7 @@ import uz.devlopers.seat.dto.SeatResponse;
 import uz.devlopers.seat.service.SeatService;
 
 /** Public API (exposed through the gateway as /api/seats/**). */
+@Tag(name = "Seats", description = "Seats and availability")
 @RestController
 @RequestMapping("/api/seats")
 public class SeatController {

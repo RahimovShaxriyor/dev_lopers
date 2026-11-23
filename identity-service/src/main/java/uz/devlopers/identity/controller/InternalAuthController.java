@@ -1,5 +1,6 @@
 package uz.devlopers.identity.controller;
 
+import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -10,6 +11,7 @@ import uz.devlopers.identity.dto.TokenResponse;
 import uz.devlopers.identity.service.AuthService;
 
 /** Service tokens for our own microservices (client credentials). Not routed by the gateway. */
+@Hidden
 @RestController
 @RequestMapping("/internal/auth")
 public class InternalAuthController {

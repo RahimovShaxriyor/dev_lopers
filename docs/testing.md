@@ -8,16 +8,16 @@
 docker compose up -d --build --wait && ./scripts/e2e-smoke.sh   # сквозной сценарий
 ```
 
-## Что покрыто (101 тест, проверено 2026-11-23)
+## Что покрыто (103 теста, проверено 2026-11-23)
 
 | Модуль | Тесты | Что проверяют |
 |---|---|---|
 | common | `ServiceTokenInterceptorTest` (7) | кэш сервисного токена, новый токен после 401 (поздний 401 не стирает новый токен), identity-service недоступен, быстрый отказ после ошибки (отсчёт после медленного вызова), использование ещё действующего токена |
-| api-gateway | `ApiGatewayRoutingTest` (13), `RateLimitFailOpenTest` (1) | маршрутизация, ошибки в едином формате, `/internal/**` закрыт, 401 без токена, `X-User-*` из токена (клиентские удаляются), 6 видов плохих токенов, случайные `kid` без лишних загрузок JWKS, `/api/auth/**` игнорирует токен, 429 (в т.ч. для `/api/%61uth/**`), лимит пользователя не пропускает запрос в сервис, работа без Redis |
+| api-gateway | `ApiGatewayRoutingTest` (14), `RateLimitFailOpenTest` (1) | маршрутизация, ошибки в едином формате, `/internal/**` закрыт, 401 без токена, `X-User-*` из токена (клиентские удаляются), 6 видов плохих токенов, случайные `kid` без лишних загрузок JWKS, `/api/auth/**` игнорирует токен, 429 (в т.ч. для `/api/%61uth/**`), лимит пользователя не пропускает запрос в сервис, работа без Redis |
 | identity-service | `IdentityIntegrationTest` (9), `RefreshTokenConcurrencyIntegrationTest` (1), `JwtKeyConfigTest` (2) | регистрация/вход, ротация и кража refresh, logout, роли, сервисный токен, JWKS, подделка/просрочка/чужие `iss`,`aud`; **20 параллельных refresh → 1 успех** |
 | event-service | `EventControllerIntegrationTest` (7), `EventServiceTest` (3) | CRUD, финальные статусы, валидация, пагинация, 401/403 по ролям |
 | seat-service | `SeatControllerIntegrationTest` (11), `SeatHoldConcurrencyIntegrationTest` (1), `SeatServiceTest` (4) | hold/sell/release, grace, роли, `/internal/**` только для SERVICE, **100 параллельных hold → 1 успех** |
-| booking-service | `BookingIntegrationTest` (11), `BookingServiceTest` (3), `BookingConfirmationServiceTest` (4) | жизненный цикл, владелец, подделанный `X-User-Id` игнорируется, истечение, потеря места, повторы |
+| booking-service | `BookingIntegrationTest` (12), `BookingServiceTest` (3), `BookingConfirmationServiceTest` (4) | жизненный цикл, владелец, подделанный `X-User-Id` игнорируется, истечение, потеря места, повторы |
 | payment-service | `PaymentIntegrationTest` (14), `MockPaymentProviderTest` (2) | идемпотентность, параллельные запросы с одним ключом, возврат, retry-job, 401 |
 | ticket-service | `TicketControllerIntegrationTest` (6), `QrTokenGeneratorTest` (1), `TicketMapperTest` (1) | идемпотентный выпуск, QR-токен, проверка, владелец/ADMIN, проверка QR только ORGANIZER/ADMIN |
 

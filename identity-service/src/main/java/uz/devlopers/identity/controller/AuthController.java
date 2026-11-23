@@ -1,5 +1,7 @@
 package uz.devlopers.identity.controller;
 
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.net.URI;
 import org.springframework.http.HttpStatus;
@@ -17,6 +19,8 @@ import uz.devlopers.identity.dto.UserResponse;
 import uz.devlopers.identity.service.AuthService;
 
 /** Public API (gateway: /api/auth/**). No access token is needed here. */
+@SecurityRequirements // shown in Swagger without the lock: these endpoints do not use the access token
+@Tag(name = "Auth", description = "Registration, login and tokens")
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {

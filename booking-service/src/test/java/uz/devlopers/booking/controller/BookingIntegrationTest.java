@@ -119,6 +119,19 @@ class BookingIntegrationTest {
     }
 
     @Test
+    void openApiDescribesOnlyThePublicApi() throws Exception {
+        String docs = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/bookings']").exists())
+                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"))
+                .andExpect(jsonPath("$.servers[0].url").value("/"))
+                .andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(docs)
+                .doesNotContain("/internal/")
+                .doesNotContain("CurrentUser");
+    }
+
+    @Test
     void requestWithoutTokenReturns401() throws Exception {
         mockMvc.perform(post("/api/bookings").contentType(MediaType.APPLICATION_JSON).content("{\"seatId\":1}"))
                 .andExpect(status().isUnauthorized())

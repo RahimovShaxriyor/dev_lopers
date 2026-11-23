@@ -1,5 +1,6 @@
 package uz.devlopers.identity.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,6 +15,7 @@ import uz.devlopers.identity.dto.UserResponse;
 import uz.devlopers.identity.service.UserService;
 
 /** Public API (gateway: /api/users/**). */
+@Tag(name = "Users", description = "Current user and roles")
 @RestController
 @RequestMapping("/api/users")
 public class UserController {

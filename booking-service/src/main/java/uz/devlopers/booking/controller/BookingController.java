@@ -1,5 +1,6 @@
 package uz.devlopers.booking.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.net.URI;
 import org.springframework.http.ResponseEntity;
@@ -9,15 +10,16 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.booking.dto.BookingResponse;
 import uz.devlopers.booking.dto.CreateBookingRequest;
 import uz.devlopers.booking.service.BookingService;
+import uz.devlopers.common.security.CurrentUser;
 
 /**
  * Public API (exposed through the gateway as /api/bookings/**).
  * The user is taken from the verified access token (JWT "sub"), never from a header.
  */
+@Tag(name = "Bookings", description = "Own bookings")
 @RestController
 @RequestMapping("/api/bookings")
 public class BookingController {

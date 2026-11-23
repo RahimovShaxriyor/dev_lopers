@@ -1,5 +1,6 @@
 package uz.devlopers.ticket.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import java.util.UUID;
@@ -17,6 +18,7 @@ import uz.devlopers.ticket.dto.ValidateTicketRequest;
 import uz.devlopers.ticket.service.TicketService;
 
 /** Public API (exposed through the gateway as /api/tickets/**). */
+@Tag(name = "Tickets", description = "Own tickets and QR check")
 @RestController
 @RequestMapping("/api/tickets")
 public class TicketController {

@@ -1,5 +1,6 @@
 package uz.devlopers.payment.controller;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -18,6 +19,7 @@ import uz.devlopers.payment.dto.PaymentResponse;
 import uz.devlopers.payment.service.PaymentService;
 
 /** Public API (exposed through the gateway as /api/payments/**). The user comes from the access token. */
+@Tag(name = "Payments", description = "Payments for own bookings")
 @RestController
 @RequestMapping("/api/payments")
 public class  PaymentController {

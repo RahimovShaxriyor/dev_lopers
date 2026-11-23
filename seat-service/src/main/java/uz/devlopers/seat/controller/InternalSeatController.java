@@ -1,5 +1,6 @@
 package uz.devlopers.seat.controller;
 
+import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,6 +19,7 @@ import uz.devlopers.seat.service.SeatService;
  * Service-to-service API used by booking-service. The gateway does NOT route /internal/**,
  * so external clients cannot hold, sell or release seats directly.
  */
+@Hidden
 @RestController
 @RequestMapping("/internal/seats")
 public class InternalSeatController {
