@@ -1,302 +1,223 @@
-<div align="center">
+# Chipta
 
-# 🎟️ Chipta — Ticket Booking Platform
+[![CI](https://github.com/RahimovShaxriyor/dev_lopers/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/RahimovShaxriyor/dev_lopers/actions/workflows/ci.yml)
+![Java 21](https://img.shields.io/badge/java-21-informational)
+![Spring Boot 4.1](https://img.shields.io/badge/spring%20boot-4.1-informational)
 
-**Микросервисная платформа бронирования билетов на мероприятия**
+Chipta — бэкенд системы продажи билетов на мероприятия, построенный на микросервисах. Он покрывает весь путь
+покупателя:
+- выбор места и его временное резервирование;
+- оплату;
+- выпуск электронного билета с QR-токеном и его проверку на входе.
 
-*от выбора места до QR-билета — без двойных продаж, с безопасной оплатой и JWT-аутентификацией*
+Ключевые свойства системы:
 
-[![CI](https://github.com/RahimovShaxriyor/dev_lopers/actions/workflows/ci.yml/badge.svg)](https://github.com/RahimovShaxriyor/dev_lopers/actions/workflows/ci.yml)
-![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
-![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.3-6DB33F?logo=springboot&logoColor=white)
-![Spring Cloud](https://img.shields.io/badge/Spring%20Cloud-2025.1.5-6DB33F?logo=spring&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
-![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker%20Compose-ready-2496ED?logo=docker&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-101%20passing-brightgreen)
+- **Одно место — один покупатель.** Конкурирующие брони разрешаются атомарными операциями на уровне базы данных.
+- **Идемпотентные платежи.** Повтор запроса не приводит к повторному списанию.
+- **Аутентификация на JWT (RS256).** Токены проверяют и gateway, и каждый сервис. Ролевая модель USER / ORGANIZER / ADMIN.
+- **Изоляция данных.** У каждого сервиса своя база данных и своя учётная запись PostgreSQL.
 
-[Возможности](#-возможности) ·
-[Архитектура](#-архитектура) ·
-[Быстрый старт](#-быстрый-старт) ·
-[Безопасность](#-безопасность) ·
-[Тесты](#-качество-и-тесты) ·
-[API](docs/api.md) ·
-[Дорожная карта](#-дорожная-карта)
+## Содержание
 
-</div>
+- [Архитектура](#архитектура)
+- [Быстрый старт](#быстрый-старт)
+- [Конфигурация](#конфигурация)
+- [API](#api)
+- [Безопасность](#безопасность)
+- [Разработка](#разработка)
+- [Статус проекта](#статус-проекта)
+- [Документация](#документация)
 
----
-
-## ✨ Возможности
-
-| | |
-|---|---|
-| 🪑 **Никаких двойных продаж** | Атомарный условный `UPDATE` + ограничения БД: из **100 одновременных** попыток занять одно место успешна ровно одна |
-| 💳 **Безопасная оплата** | Идемпотентность по `Idempotency-Key`, повтор подтверждения, автоматический возврат, если место потеряно |
-| 🎫 **Электронные билеты** | Билет с 256-битным QR-токеном выпускается сразу после оплаты, проверка на входе |
-| 🔐 **JWT-аутентификация** | Собственный identity-service: RS256 + JWKS, refresh-токены с ротацией и обнаружением кражи |
-| 👥 **Роли** | `USER` бронирует, `ORGANIZER` создаёт мероприятия и проверяет билеты, `ADMIN` управляет ролями |
-| 🛡️ **Защита в глубину** | Токен проверяют и gateway, и каждый сервис; внутренние API — только с сервисным токеном |
-| 🚦 **Rate limiting** | Redis token bucket: по IP (до проверки токена) и по пользователю; строгий лимит на вход |
-| ⏱️ **Временная бронь** | Место держится 10 минут, затем освобождается автоматически (с grace-периодом для оплаты) |
-| 📦 **Изоляция данных** | У каждого сервиса своя база и свой пользователь PostgreSQL без доступа к чужим данным |
-
-## 🏗 Архитектура
+## Архитектура
 
 ```mermaid
 flowchart LR
-    client([👤 Клиент]) -->|HTTPS /api/**| gw
-
-    subgraph edge [Edge]
-        gw[api-gateway<br/>JWT · rate limit · routing]
-        redis[(Redis)]
-        gw --- redis
-    end
-
-    subgraph services [Микросервисы]
-        id[identity-service<br/>пользователи · роли · JWT]
-        ev[event-service<br/>мероприятия]
-        st[seat-service<br/>места · hold]
-        bk[booking-service<br/>оркестратор брони]
-        pm[payment-service<br/>оплата · возврат]
-        tk[ticket-service<br/>билеты · QR]
-    end
-
-    gw --> id & ev & st & bk & pm & tk
-    bk -.->|hold / sell / release| st
-    bk -.->|выпуск билета| tk
-    pm -.->|подтверждение брони| bk
-    st -.->|статус мероприятия| ev
-
-    id --- iddb[(identity_db)]
-    ev --- evdb[(event_db)]
-    st --- stdb[(seat_db)]
-    bk --- bkdb[(booking_db)]
-    pm --- pmdb[(payment_db)]
-    tk --- tkdb[(ticket_db)]
+    client([Client]) --> gw[api-gateway]
+    gw --- redis[(Redis)]
+    gw --> identity[identity-service]
+    gw --> event[event-service]
+    gw --> seat[seat-service]
+    gw --> booking[booking-service]
+    gw --> payment[payment-service]
+    gw --> ticket[ticket-service]
+    booking -. internal .-> seat
+    booking -. internal .-> ticket
+    payment -. internal .-> booking
+    seat -. public .-> event
 ```
 
-<sub>Сплошные стрелки — внешний API через gateway. Пунктир — вызовы сервис → сервис по `/internal/**` с сервисным токеном (gateway их не маршрутизирует).</sub>
+| Сервис | Порт | Назначение |
+|---|---|---|
+| `api-gateway` | 8080 | Единая точка входа: проверка JWT, rate limiting, маршрутизация, единый формат ошибок |
+| `identity-service` | 8086 | Учётные записи, роли, выпуск access- и refresh-токенов, JWKS, сервисные токены |
+| `event-service` | 8081 | Мероприятия |
+| `seat-service` | 8082 | Места, временное резервирование (hold), продажа |
+| `booking-service` | 8083 | Бронирования; оркестрирует цепочку оплата → продажа места → выпуск билета |
+| `payment-service` | 8084 | Платежи, идемпотентность, возвраты (сейчас — mock-провайдер) |
+| `ticket-service` | 8085 | Электронные билеты и проверка QR-токена |
 
-| Сервис | Порт | Ответственность | Хранилище |
-|---|:---:|---|---|
-| `api-gateway` | 8080 | Единая точка входа, проверка JWT, rate limiting, единый формат ошибок | Redis |
-| `identity-service` | 8086 | Регистрация, вход, роли, access/refresh-токены, JWKS, сервисные токены | `identity_db` |
-| `event-service` | 8081 | Мероприятия: создание, список, просмотр, изменение | `event_db` |
-| `seat-service` | 8082 | Места, доступность, временная блокировка (hold), продажа | `seat_db` |
-| `booking-service` | 8083 | Бронирования, оркестрация сценария, истечение брони | `booking_db` |
-| `payment-service` | 8084 | Платежи (mock-провайдер), идемпотентность, возврат | `payment_db` |
-| `ticket-service` | 8085 | Электронные билеты, QR-токен, проверка на входе | `ticket_db` |
+Сервисы обмениваются данными синхронно по HTTP. Служебные эндпоинты `/internal/**`:
+- требуют сервисный токен с ролью `SERVICE`;
+- не публикуются через gateway.
 
-### Путь покупки билета
+Решения и их обоснование собраны в [Architecture Decision Records](docs/decisions/). Подробное описание
+архитектуры — в [docs/architecture.md](docs/architecture.md).
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor U as Пользователь
-    participant B as booking
-    participant S as seat
-    participant P as payment
-    participant T as ticket
-    U->>B: POST /api/bookings {seatId}
-    B->>S: hold (атомарно, 10 мин)
-    B-->>U: 201 PENDING
-    U->>P: POST /api/payments (Idempotency-Key)
-    P->>P: списание через провайдера
-    P->>B: confirm
-    B->>S: sell
-    B->>T: выпуск билета
-    P-->>U: 201 SUCCESS, бронь CONFIRMED
-    U->>T: GET /api/tickets/{id} → QR-токен
-```
+**Стек:**
 
-## 🚀 Быстрый старт
+| Область | Технологии |
+|---|---|
+| Язык и фреймворк | Java 21, Spring Boot 4.1 |
+| Gateway и безопасность | Spring Cloud Gateway, Spring Security (OAuth2 Resource Server) |
+| Данные | Spring Data JPA, Flyway, PostgreSQL 17, Redis 7 |
+| Тесты | JUnit 5, Testcontainers |
+| Инфраструктура | Docker Compose, GitHub Actions |
 
-> Нужен только **Docker** с Compose v2. Для локальной сборки ещё **JDK 21**. Maven ставить не нужно — есть `./mvnw`.
+## Быстрый старт
+
+Требования: Docker с Compose v2. Для сборки вне Docker также нужен JDK 21; Maven Wrapper входит в репозиторий.
 
 ```bash
-git clone https://github.com/RahimovShaxriyor/dev_lopers.git && cd dev_lopers
-cp .env.example .env              # поменяйте пароли и секреты в .env
+git clone git@github.com:RahimovShaxriyor/dev_lopers.git
+cd dev_lopers
+cp .env.example .env          # задайте пароли и секреты
 docker compose up -d --build --wait
-./scripts/e2e-smoke.sh            # полный сценарий через gateway (нужны curl и jq)
 ```
 
-Готово: gateway работает на `http://localhost:8080` (порт меняется через `GATEWAY_HOST_PORT` в `.env`).
-При первом старте создаётся администратор из `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD`.
-В профиле `dev` добавляются демо-мероприятия и места.
+Gateway будет доступен на `http://localhost:8080`. При первом запуске:
+- создаётся администратор из `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD`;
+- в профиле `dev` загружаются демонстрационные мероприятия и места.
 
-<details>
-<summary><b>Попробовать вручную через curl</b></summary>
+Проверить работу всей системы можно сквозным сценарием (нужны `curl` и `jq`):
 
 ```bash
-GW=http://localhost:8080; J='Content-Type: application/json'
-
-# Вход администратора, регистрация и вход пользователя
-ADMIN=$(curl -s -X POST $GW/api/auth/login -H "$J" -d '{"email":"admin@example.com","password":"<из .env>"}' | jq -r .accessToken)
-curl -s -X POST $GW/api/auth/register -H "$J" -d '{"email":"alice@example.com","password":"alice-password"}'
-ALICE=$(curl -s -X POST $GW/api/auth/login -H "$J" -d '{"email":"alice@example.com","password":"alice-password"}' | jq -r .accessToken)
-
-# Мероприятие и места (ORGANIZER или ADMIN); цена в тийинах: 15000000 = 150 000 сум
-curl -s -X POST $GW/api/events -H "$J" -H "Authorization: Bearer $ADMIN" \
-  -d '{"title":"Jazz Night","venue":"Tashkent","startsAt":"2027-01-20T19:00:00+05:00","status":"PUBLISHED"}'
-curl -s -X POST $GW/api/seats -H "$J" -H "Authorization: Bearer $ADMIN" \
-  -d '{"eventId":4,"seats":[{"rowLabel":"A","seatNumber":1,"priceMinor":15000000}]}'
-
-# Свободные места видны без входа
-curl -s "$GW/api/seats?eventId=4&availableOnly=true"
-
-# Бронь → оплата → билет
-curl -s -X POST $GW/api/bookings -H "$J" -H "Authorization: Bearer $ALICE" -d '{"seatId":21}'
-curl -s -X POST $GW/api/payments -H "$J" -H "Authorization: Bearer $ALICE" \
-  -H 'Idempotency-Key: 7d1c0c9e-1' -d '{"bookingId":1,"cardToken":"tok_success"}'
-curl -s $GW/api/bookings/1 -H "Authorization: Bearer $ALICE"          # CONFIRMED + ticketId
-curl -s $GW/api/tickets/<ticketId> -H "Authorization: Bearer $ALICE"  # QR-токен
+./scripts/e2e-smoke.sh
 ```
 
-ID в примере подставьте из ответов.
+Пример ручного сценария через `curl` и готовые запросы для IntelliJ / VS Code — в [docs/http/](docs/http/).
 
-- **Тестовые карты:** `tok_success` — успех, `tok_fail` — отказ.
-- **Срок токена:** access token живёт 15 минут, затем `POST /api/auth/refresh {"refreshToken":"..."}`.
-- **Готовые запросы** для IntelliJ и VS Code — в [docs/http/](docs/http/).
+## Конфигурация
 
-</details>
+Все параметры задаются в `.env`; шаблон с описанием — [.env.example](.env.example).
 
-<details>
-<summary><b>Постоянный ключ подписи JWT</b></summary>
+| Переменная | Назначение |
+|---|---|
+| `*_DB_PASSWORD` | Пароли пользователей PostgreSQL (по одному на сервис) |
+| `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET` | Учётные данные сервисов для межсервисных вызовов |
+| `IDENTITY_ADMIN_EMAIL`, `IDENTITY_ADMIN_PASSWORD` | Первый администратор |
+| `GATEWAY_HOST_PORT` | Порт gateway на хосте (по умолчанию 8080) |
+| `BOOKING_HOLD_DURATION` | Сколько неоплаченная бронь удерживает место (по умолчанию `PT10M`) |
+| `RATE_LIMIT_*` | Лимиты запросов в gateway |
 
-По умолчанию токены подписываются временным ключом. Он меняется при каждом рестарте identity-service — для
-разработки этого достаточно. Постоянный ключ:
+**Ключ подписи токенов.** По умолчанию identity-service при каждом запуске создаёт временный ключ подписи.
+Для постоянного ключа выполните:
 
 ```bash
 ./scripts/generate-jwt-key.sh
 docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d
 ```
 
-</details>
+## API
 
-<details>
-<summary><b>Обновление с этапа 1 на существующем volume</b></summary>
+Все внешние запросы идут через gateway с префиксом `/api`. Без токена доступны вход, регистрация и чтение
+мероприятий и мест; остальным запросам нужен заголовок `Authorization: Bearer <access token>`.
 
-База `identity_db` создаётся init-скриптом только на пустом volume. Скрипт идемпотентный:
+| Ресурс | Основные операции |
+|---|---|
+| `/api/auth` | `register`, `login`, `refresh`, `logout` |
+| `/api/users` | профиль текущего пользователя, назначение ролей (ADMIN) |
+| `/api/events` | список и просмотр; создание и изменение (ORGANIZER, ADMIN) |
+| `/api/seats` | доступность мест; создание (ORGANIZER, ADMIN) |
+| `/api/bookings` | создание, просмотр и отмена собственных бронирований |
+| `/api/payments` | оплата бронирования (заголовок `Idempotency-Key`) |
+| `/api/tickets` | собственные билеты; проверка QR-токена (ORGANIZER, ADMIN) |
+
+Правила API:
+- Ошибки возвращаются в формате [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) со
+  стабильным машиночитаемым полем `code`.
+- Денежные суммы передаются целыми числами в минимальных единицах (тийинах).
+- Время передаётся в UTC в формате ISO-8601.
+
+Полное описание с примерами запросов и ответов — в [docs/api.md](docs/api.md).
+
+## Безопасность
+
+- **Access-токены.** JWT, подпись RS256, время жизни 15 минут. Проверяются подпись, `exp`, `iss` и `aud`.
+  Публичные ключи публикуются через JWKS.
+- **Refresh-токены.** Ротируются при каждом использовании. Повторное предъявление старого токена отзывает всю сессию.
+- **Пользователь.** Определяется только по проверенному токену; заголовки идентификации от клиента игнорируются.
+- **Межсервисные вызовы.** Авторизуются отдельными сервисными токенами (client credentials).
+- **Rate limiting.** Работает в Redis: по IP-адресу и по пользователю, с отдельным строгим лимитом на вход.
+
+Модель угроз, управление секретами и чеклист для production — в [docs/security.md](docs/security.md).
+
+## Разработка
 
 ```bash
-docker compose up -d postgres
-docker compose exec postgres sh /docker-entrypoint-initdb.d/01-create-databases.sh
-docker compose up -d --build
+./mvnw clean verify                  # сборка, unit- и integration-тесты (требуется Docker для Testcontainers)
+./mvnw -pl booking-service -am verify  # один модуль
 ```
 
-</details>
+Integration-тесты запускаются на реальных PostgreSQL и Redis в Testcontainers. Отдельно покрыты:
+- конкурентные сценарии: 100 параллельных броней одного места, параллельные refresh и платежи с одним ключом;
+- сценарии отказа: недоступный Redis, недоступный identity-service.
 
-<details>
-<summary><b>Запуск одного сервиса из IDE</b></summary>
+Подробнее — [docs/testing.md](docs/testing.md).
 
-1. `docker compose up -d postgres redis identity-service`.
-2. Запустите класс `*Application` с переменными `DB_PASSWORD=<пароль сервиса из .env>` и `SPRING_PROFILES_ACTIVE=dev`.
-3. Для booking-service и payment-service задайте ещё `SERVICE_CLIENT_SECRET` — тот же, что
-   `BOOKING_SERVICE_CLIENT_SECRET` или `PAYMENT_SERVICE_CLIENT_SECRET` в `.env`.
+Структура репозитория:
 
-Адреса других сервисов и JWKS по умолчанию — `http://localhost:808x`.
-
-</details>
-
-## 🔐 Безопасность
-
-```mermaid
-flowchart LR
-    C([Клиент]) -->|Bearer JWT| G{api-gateway}
-    G -->|"429 — лимит по IP"| X1[отказ]
-    G -->|"401 — подпись, exp, iss, aud"| X2[отказ]
-    G -->|токен + X-User-* из токена| S[сервис]
-    S -->|"снова проверяет токен, userId = sub"| D[(своя БД)]
-    S -->|сервисный токен, роль SERVICE| I["/internal/** другого сервиса"]
+```
+api-gateway/         Spring Cloud Gateway
+identity-service/    учётные записи и токены
+event-service/       мероприятия
+seat-service/        места
+booking-service/     бронирования
+payment-service/     платежи
+ticket-service/      билеты
+common/              общий технический код сервисов (обработка ошибок, безопасность, HTTP-клиенты)
+infra/               инициализация PostgreSQL
+scripts/             сквозной тест, генерация ключа подписи
+docs/                архитектура, API, безопасность, тестирование, ADR
 ```
 
-- **JWT RS256 + JWKS.** Проверяются подпись, `exp`, `iss` и `aud`. Персональных данных в токене нет.
-- **Refresh-токены.** Ротация при каждом использовании. Повторное использование старого токена отзывает всю сессию.
-  В БД хранится только SHA-256 токена.
-- **Пользователь только из токена.** Заголовок `X-User-Id` от клиента удаляется. Чужие бронь, платёж и билет → `404`.
-- **Пароли.** BCrypt. На неизвестный e-mail и неверный пароль ответ одинаковый и приходит за одинаковое время.
-- **Rate limit.** На вход — 2 запроса в секунду с одного IP. Если Redis недоступен, система продолжает работать (fail-open).
+Соглашения:
+- Каждый сервис владеет своей схемой и меняет её только миграциями Flyway.
+- Наружу отдаются только DTO.
+- Бизнес-ошибки имеют стабильные коды.
 
-Подробнее: [docs/security.md](docs/security.md). Решения: [ADR 0006–0008](docs/decisions/).
+CI (GitHub Actions) на каждый push и pull request выполняет сборку, все тесты и сквозной сценарий в Docker Compose.
 
-## 🧪 Качество и тесты
+## Статус проекта
 
-```bash
-./mvnw clean verify          # 101 тестов: unit + integration на настоящем PostgreSQL и Redis (Testcontainers)
-./scripts/e2e-smoke.sh       # сквозной сценарий на запущенной системе
-```
+Проект в активной разработке. Работа идёт по [плану](docs/development-plan.md).
 
-| Что проверяется | Где |
+Реализовано:
+- основной сценарий бронирования, оплаты и выпуска билетов;
+- аутентификация и авторизация;
+- rate limiting.
+
+Следующие этапы:
+
+| Этап | Содержание |
 |---|---|
-| 100 параллельных броней одного места → 1 успех | `SeatHoldConcurrencyIntegrationTest` |
-| 20 параллельных refresh одного токена → 1 успех | `RefreshTokenConcurrencyIntegrationTest` |
-| 8 параллельных оплат с одним ключом → 1 списание | `PaymentIntegrationTest` |
-| Поддельная подпись, просрочка, чужие `iss`/`aud`, случайный `kid` | `ApiGatewayRoutingTest`, `IdentityIntegrationTest` |
-| 401 / 403 / чужие данные во всех сервисах | integration-тесты каждого сервиса |
-| Работа без Redis и без identity-service | `RateLimitFailOpenTest`, `ServiceTokenInterceptorTest` |
-| Полный сценарий + роли + кража токена + 429 | `scripts/e2e-smoke.sh`, в CI (GitHub Actions) |
+| Надёжность | Асинхронные события через RabbitMQ и Transactional Outbox |
+| Бизнес-функции | Каталог и поиск, возвраты, check-in, интеграция с платёжными провайдерами |
+| Веб-клиент | React + TypeScript |
+| Эксплуатация | Мониторинг, резервное копирование, нагрузочное тестирование |
 
-Подробнее: [docs/testing.md](docs/testing.md).
+## Документация
 
-## 🧰 Технологии
-
-| Слой | Стек |
+| Документ | Содержание |
 |---|---|
-| Язык и фреймворк | Java 21 · Spring Boot 4.1.3 · Spring Web MVC · Spring WebFlux (gateway) |
-| Spring Cloud и безопасность | Spring Cloud Gateway 2025.1.5 · Spring Security 7 (OAuth2 Resource Server) · Nimbus JOSE |
-| Данные | PostgreSQL 17 · Spring Data JPA / Hibernate 7 · Flyway · Redis 7 |
-| Тесты | JUnit 5 · Mockito · Testcontainers 2 · MockMvc · WebTestClient |
-| Поставка | Docker (multi-stage, non-root) · Docker Compose · GitHub Actions |
+| [docs/architecture.md](docs/architecture.md) | Архитектура и ключевые решения |
+| [docs/api.md](docs/api.md) | Справочник API |
+| [docs/security.md](docs/security.md) | Безопасность |
+| [docs/testing.md](docs/testing.md) | Тестирование |
+| [docs/decisions/](docs/decisions/) | Architecture Decision Records |
+| [docs/development-plan.md](docs/development-plan.md) | План развития |
 
-## 📁 Структура
+## Команда
 
-```
-dev_lopers/
-├── api-gateway/          Spring Cloud Gateway: JWT, rate limit, маршруты, единый формат ошибок
-├── identity-service/     пользователи, роли, JWT, refresh-токены, JWKS
-├── event-service/        ┐
-├── seat-service/         │  controller · service · repository · entity · dto · mapper · client
-├── booking-service/      │  Flyway-миграции в src/main/resources/db/migration
-├── payment-service/      │  Dockerfile
-├── ticket-service/       ┘
-├── common/               общий технический код: ошибки, security, HTTP-клиенты (без бизнес-логики)
-├── infra/postgres/init/  создание баз и пользователей
-├── scripts/              e2e-smoke.sh · generate-jwt-key.sh
-├── docs/                 архитектура · API · безопасность · тесты · ADR · примеры HTTP
-├── docker-compose.yml    (+ docker-compose.jwt-key.yml — постоянный ключ JWT)
-└── .github/workflows/    CI: сборка, тесты, Docker Compose, сквозной сценарий
-```
-
-## 📐 Принципы проекта
-
-- **Своя база у каждого сервиса.** Сервисы общаются только по HTTP. Схему меняют только миграции Flyway (`ddl-auto=validate`).
-- **Деньги.** Целые числа в тийинах (`priceMinor`, `amountMinor`), без `float`/`double`.
-- **Время.** Всё хранится в UTC (`Instant`, `timestamptz`). На вход принимается ISO-8601 со смещением.
-- **Ответы API.** Наружу отдаются только DTO. Все ошибки — Problem Details (RFC 9457) со стабильным полем `code`.
-- **Конкурентность.** Решается атомарными операциями в БД, а не проверками в памяти.
-
-## 🗺 Дорожная карта
-
-| Этап | Содержание | Статус |
-|---|---|:---:|
-| 1. Audit & Stabilization | основа сервисов, модуль `common`, тест на 100 потоков, ADR | ✅ |
-| 2. Security | identity-service, JWT, роли, сервисные токены, rate limiting | ✅ |
-| 3. Reliability | RabbitMQ, Transactional Outbox, идемпотентные consumers, DLQ | ⏳ |
-| 4. Business | организаторы и категории, поиск, «мои билеты», возврат, check-in, Payme/Click/Uzum (sandbox) | ⏳ |
-| 5. Frontend | React + TypeScript + Vite, uz / ru / en | ⏳ |
-| 6. Production | метрики и трассировка, backup, нагрузочные тесты | ⏳ |
-
-Подробнее: [docs/development-plan.md](docs/development-plan.md).
-
-## 👥 Команда Dev_lopers
-
-| Участник | Роль |
-|---|---|
-| **Рахимов Шахриёр** — [@RahimovShaxriyor](https://github.com/RahimovShaxriyor) | Tech Lead |
-| **Кучкаров Жахонгир** | Разработчик |
-
-## 📚 Документация
-
-[Архитектура](docs/architecture.md) · [API](docs/api.md) · [Безопасность](docs/security.md) ·
-[Тестирование](docs/testing.md) · [План](docs/development-plan.md) · [ADR](docs/decisions/) · [HTTP-примеры](docs/http/)
+Разрабатывается командой Dev_lopers:
+- Рахимов Шахриёр ([@RahimovShaxriyor](https://github.com/RahimovShaxriyor)) — Tech Lead;
+- Кучкаров Жахонгир.
