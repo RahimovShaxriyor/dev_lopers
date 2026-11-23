@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
@@ -37,7 +38,9 @@ import org.testcontainers.utility.DockerImageName;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "gateway.rate-limit.auth.replenish-rate=1",
-        "gateway.rate-limit.auth.burst-capacity=3"
+        "gateway.rate-limit.auth.burst-capacity=3",
+        "gateway.rate-limit.user.replenish-rate=1",
+        "gateway.rate-limit.user.burst-capacity=3"
 })
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @AutoConfigureWebTestClient
@@ -51,6 +54,7 @@ class ApiGatewayRoutingTest {
 
     private static HttpServer fakeServices;
     private static final AtomicInteger JWKS_DOWNLOADS = new AtomicInteger();
+    private static final java.util.Map<String, AtomicInteger> BOOKING_HITS = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Autowired
     private WebTestClient webTestClient;
@@ -69,7 +73,11 @@ class ApiGatewayRoutingTest {
                     ? "{\"id\":1,\"title\":\"Jazz\"," + seenHeaders(exchange) + "}"
                     : "{\"status\":404,\"code\":\"EVENT_NOT_FOUND\"}");
         });
-        fakeServices.createContext("/api/bookings", exchange -> send(exchange, 200, "{" + seenHeaders(exchange) + "}"));
+        fakeServices.createContext("/api/bookings", exchange -> {
+            String user = String.valueOf(exchange.getRequestHeaders().getFirst("X-User-Id"));
+            BOOKING_HITS.computeIfAbsent(user, key -> new AtomicInteger()).incrementAndGet();
+            send(exchange, 200, "{" + seenHeaders(exchange) + "}");
+        });
         fakeServices.start();
     }
 
@@ -206,8 +214,24 @@ class ApiGatewayRoutingTest {
                     .expectStatus().isUnauthorized()
                     .expectBody().jsonPath("$.code").isEqualTo("INVALID_TOKEN");
         }
-        // one download for the first unknown kid, then at most once per 30 s
-        org.assertj.core.api.Assertions.assertThat(JWKS_DOWNLOADS.get() - before).isLessThanOrEqualTo(1);
+        // Nimbus rate limit: at most 2 downloads per 30 s, however many unknown kids arrive
+        org.assertj.core.api.Assertions.assertThat(JWKS_DOWNLOADS.get() - before).isLessThanOrEqualTo(2);
+    }
+
+    @Test
+    void perUserLimitStopsRequestsBeforeTheyReachTheService() {
+        String token = TestTokens.user("limited-user", "USER");
+        int limited = 0;
+        for (int i = 0; i < 6; i++) {
+            int status = webTestClient.get().uri("/api/bookings/1").header("Authorization", "Bearer " + token)
+                    .exchange().returnResult(String.class).getStatus().value();
+            if (status == 429) {
+                limited++;
+            }
+        }
+        // burst 3: three requests reach booking-service, the rejected ones never do
+        org.assertj.core.api.Assertions.assertThat(limited).isGreaterThanOrEqualTo(2);
+        org.assertj.core.api.Assertions.assertThat(BOOKING_HITS.get("limited-user").get()).isEqualTo(6 - limited);
     }
 
     // ---- auth endpoints (the auth bucket has burst 3 in this test, so these tests run in a fixed order) ----
@@ -228,7 +252,9 @@ class ApiGatewayRoutingTest {
     void authEndpointsAreRateLimitedPerIp() {
         int limited = 0;
         for (int i = 0; i < 6; i++) {
-            int status = webTestClient.post().uri("/api/auth/login").exchange()
+            // "/api/%61uth/login" is routed as /api/auth/login, so it must use the same strict bucket
+            String path = i % 2 == 0 ? "/api/auth/login" : "/api/%61uth/login";
+            int status = webTestClient.post().uri(builder -> URI.create(builder.build() + path)).exchange()
                     .returnResult(String.class).getStatus().value();
             if (status == 429) {
                 limited++;

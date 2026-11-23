@@ -4,17 +4,20 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 
 /**
  * Gets and caches this service's own access token (role SERVICE) from identity-service
  * (client credentials: client id + secret). Used to call other services' /internal/** endpoints.
- * The token is reused until shortly before it expires.
- * <p>
- * If identity-service cannot be reached: a token that has not expired yet is still used; otherwise the
- * call fails, and for the next few seconds further calls fail at once instead of each waiting for the
- * connection timeout (one slow identity-service must not make every booking wait in a queue).
+ * <ul>
+ *   <li>The token is reused until 60 s before it expires; then ONE thread gets a new one while the others
+ *       keep using the old, still valid token (nobody waits).</li>
+ *   <li>If identity-service fails, the still valid token is used. Without a valid token the call fails,
+ *       and for the next 5 s further calls fail at once instead of each waiting for the timeouts.</li>
+ *   <li>Threads without a valid token wait for at most one fetch that is already running.</li>
+ * </ul>
  */
 public class ServiceTokenProvider {
 
@@ -25,11 +28,10 @@ public class ServiceTokenProvider {
     private final String clientId;
     private final String clientSecret;
     private final Clock clock;
+    private final ReentrantLock fetchLock = new ReentrantLock();
 
-    private String token;
-    private Instant refreshAt = Instant.MIN;
-    private Instant expiresAt = Instant.MIN;
-    private Instant nextAttemptAt = Instant.MIN;
+    private volatile CachedToken cached;
+    private volatile Instant nextAttemptAt = Instant.MIN;
 
     public ServiceTokenProvider(RestClient identityClient, String clientId, String clientSecret, Clock clock) {
         if (clientId == null || clientId.isBlank() || clientSecret == null || clientSecret.isBlank()) {
@@ -42,55 +44,85 @@ public class ServiceTokenProvider {
         this.clock = clock;
     }
 
-    /** Throws {@link org.springframework.web.client.RestClientException} if identity-service cannot be reached. */
-    public synchronized String token() {
+    /**
+     * Throws {@link org.springframework.web.client.RestClientException} or {@link IllegalStateException}
+     * if no valid token is available.
+     */
+    public String token() {
+        CachedToken current = cached;
         Instant now = clock.instant();
-        if (token != null && now.isBefore(refreshAt)) {
-            return token;
+        if (current != null && now.isBefore(current.refreshAt())) {
+            return current.value();
         }
-        boolean stillValid = token != null && now.isBefore(expiresAt);
-        if (now.isBefore(nextAttemptAt)) {
-            if (stillValid) {
-                return token;
+        if (current != null && now.isBefore(current.expiresAt())) {
+            // time to renew, but the token still works: only one thread renews, nobody waits
+            if (!now.isBefore(nextAttemptAt) && fetchLock.tryLock()) {
+                try {
+                    fetchAndRemember();
+                } catch (RuntimeException e) {
+                    // keep using the current token; try again after the back-off
+                } finally {
+                    fetchLock.unlock();
+                }
             }
-            throw new IllegalStateException("identity-service failed a moment ago, not trying again yet");
+            return cached != null ? cached.value() : current.value();
         }
-        try {
-            fetch();
-        } catch (RuntimeException e) {
-            nextAttemptAt = now.plus(RETRY_AFTER_FAILURE);
-            if (stillValid) {
-                return token;
-            }
-            throw e;
-        }
-        return token;
+        return fetchWithoutValidToken();
     }
 
     /** Forget the cached token (for example after a 401 from the called service). */
-    public synchronized void invalidate() {
-        token = null;
+    public void invalidate() {
+        cached = null;
         nextAttemptAt = Instant.MIN;
     }
 
-    private void fetch() {
-        TokenResponse response = identityClient.post()
-                .uri("/internal/auth/token")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("clientId", clientId, "clientSecret", clientSecret))
-                .retrieve()
-                .body(TokenResponse.class);
-        if (response == null || response.accessToken() == null || response.expiresIn() <= 0) {
-            throw new IllegalStateException("identity-service returned no service token");
+    private String fetchWithoutValidToken() {
+        failFastDuringBackOff();
+        fetchLock.lock();
+        try {
+            CachedToken current = cached;
+            if (current != null && clock.instant().isBefore(current.expiresAt())) {
+                return current.value(); // another thread has just got it
+            }
+            failFastDuringBackOff(); // another thread has just failed
+            return fetchAndRemember();
+        } finally {
+            fetchLock.unlock();
         }
-        Duration lifetime = Duration.ofSeconds(response.expiresIn());
-        Duration reuseFor = lifetime.compareTo(REFRESH_BEFORE_EXPIRY.multipliedBy(2)) > 0
-                ? lifetime.minus(REFRESH_BEFORE_EXPIRY)
-                : lifetime.dividedBy(2);
-        Instant now = clock.instant();
-        token = response.accessToken();
-        refreshAt = now.plus(reuseFor);
-        expiresAt = now.plus(lifetime);
+    }
+
+    private void failFastDuringBackOff() {
+        if (clock.instant().isBefore(nextAttemptAt)) {
+            throw new IllegalStateException("identity-service failed a moment ago, not trying again yet");
+        }
+    }
+
+    private String fetchAndRemember() {
+        try {
+            TokenResponse response = identityClient.post()
+                    .uri("/internal/auth/token")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("clientId", clientId, "clientSecret", clientSecret))
+                    .retrieve()
+                    .body(TokenResponse.class);
+            if (response == null || response.accessToken() == null || response.expiresIn() <= 0) {
+                throw new IllegalStateException("identity-service returned no service token");
+            }
+            Duration lifetime = Duration.ofSeconds(response.expiresIn());
+            Duration reuseFor = lifetime.compareTo(REFRESH_BEFORE_EXPIRY.multipliedBy(2)) > 0
+                    ? lifetime.minus(REFRESH_BEFORE_EXPIRY)
+                    : lifetime.dividedBy(2);
+            Instant now = clock.instant();
+            cached = new CachedToken(response.accessToken(), now.plus(reuseFor), now.plus(lifetime));
+            return response.accessToken();
+        } catch (RuntimeException e) {
+            // measured AFTER the failed call: a slow identity-service must not eat the back-off time
+            nextAttemptAt = clock.instant().plus(RETRY_AFTER_FAILURE);
+            throw e;
+        }
+    }
+
+    private record CachedToken(String value, Instant refreshAt, Instant expiresAt) {
     }
 
     record TokenResponse(String accessToken, long expiresIn) {

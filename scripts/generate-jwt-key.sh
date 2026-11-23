@@ -1,15 +1,16 @@
 #!/bin/sh
-# Creates the RSA private key that identity-service uses to sign access tokens (RS256).
-#   ./scripts/generate-jwt-key.sh [file]     default: infra/secrets/jwt-private.pem
-# Keep the file secret (it is in .gitignore). The public key is published by identity-service as JWKS.
+# Creates the RSA private key that identity-service uses to sign access tokens (RS256):
+#   ./scripts/generate-jwt-key.sh          -> infra/secrets/jwt-private.pem
+# Keep the file secret (infra/secrets/ is in .gitignore). The public key is published by identity-service as JWKS.
 # Use it with:  docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d
 set -eu
-out="${1:-infra/secrets/jwt-private.pem}"
+cd "$(dirname "$0")/.."
+dir=infra/secrets
+out="$dir/jwt-private.pem"
 if [ -e "$out" ]; then
   echo "$out already exists - not overwriting (all issued tokens would become invalid)" >&2
   exit 1
 fi
-dir="$(dirname "$out")"
 mkdir -p "$dir"
 chmod 700 "$dir"     # only you can open the directory on this machine
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$out"

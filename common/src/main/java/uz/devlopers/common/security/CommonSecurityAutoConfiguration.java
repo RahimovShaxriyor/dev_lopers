@@ -29,7 +29,7 @@ public class CommonSecurityAutoConfiguration {
 
     /**
      * Checks the RS256 signature with keys from identity-service ({@link JwksKeySource}: cached,
-     * downloaded again at most every 30 s), plus exp, iss and aud. identity-service declares its own decoder.
+     * downloaded again at most twice per 30 s), plus exp, iss and aud. identity-service declares its own decoder.
      */
     @Bean
     @ConditionalOnMissingBean

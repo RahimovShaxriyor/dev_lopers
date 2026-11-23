@@ -99,6 +99,31 @@ class ServiceTokenInterceptorTest {
     }
 
     @Test
+    void slowIdentityServiceIsCalledOnceAndThenCallsFailFast() {
+        server.removeContext("/internal/auth/token");
+        AtomicInteger tokenRequests = new AtomicInteger();
+        server.createContext("/internal/auth/token", exchange -> {
+            tokenRequests.incrementAndGet();
+            try {
+                Thread.sleep(1500); // longer than the 1 s read timeout below
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        RestClient client = client(new ServiceTokenProvider(
+                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                "booking-service", "secret", Clock.systemUTC()));
+
+        assertThatThrownBy(() -> call(client)).isInstanceOf(ResourceAccessException.class);
+        long started = System.nanoTime();
+        assertThatThrownBy(() -> call(client)).isInstanceOf(ResourceAccessException.class);
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofMillis(300));
+        assertThat(tokenRequests).hasValue(1);
+    }
+
+    @Test
     void stillValidTokenIsUsedWhenIdentityServiceFails() {
         MutableClock clock = new MutableClock();
         RestClient client = client(new ServiceTokenProvider(

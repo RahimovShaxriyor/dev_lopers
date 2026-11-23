@@ -18,7 +18,7 @@ import java.util.List;
  * <ul>
  *   <li>cached for 5 minutes (Nimbus default) and downloaded again when a token has an unknown "kid"
  *       (key rotation);</li>
- *   <li>downloaded again at most once per 30 seconds: tokens with random "kid" values cannot make us
+ *   <li>downloaded again at most twice per 30 seconds (Nimbus rate limit): tokens with random "kid" values cannot make us
  *       call identity-service for every request. Such a token simply finds no key and gets 401.</li>
  * </ul>
  */

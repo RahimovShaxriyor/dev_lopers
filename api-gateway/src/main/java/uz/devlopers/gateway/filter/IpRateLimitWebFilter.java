@@ -23,11 +23,10 @@ public class IpRateLimitWebFilter implements WebFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
-        String path = exchange.getRequest().getPath().value();
-        if (!path.startsWith("/api/")) {
+        if (!RateLimits.isApi(exchange)) {
             return chain.filter(exchange);
         }
-        String bucket = path.startsWith("/api/auth/") ? RateLimits.AUTH : RateLimits.IP;
+        String bucket = RateLimits.isAuthApi(exchange) ? RateLimits.AUTH : RateLimits.IP;
         return rateLimits.check(exchange, bucket, RateLimits.clientIp(exchange), () -> chain.filter(exchange));
     }
 

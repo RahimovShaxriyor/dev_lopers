@@ -7,6 +7,8 @@ import org.springframework.cloud.gateway.filter.ratelimit.RedisRateLimiter;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.util.pattern.PathPattern;
+import org.springframework.web.util.pattern.PathPatternParser;
 import reactor.core.publisher.Mono;
 import uz.devlopers.gateway.exception.ProblemResponses;
 
@@ -33,6 +35,18 @@ public class RateLimits {
         rateLimiter.getConfig().put(AUTH, toConfig(properties.auth()));
         rateLimiter.getConfig().put(IP, toConfig(properties.ip()));
         rateLimiter.getConfig().put(USER, toConfig(properties.user()));
+    }
+
+    /** Paths are compared like the routes and security rules do it: decoded ("/api/%61uth" is "/api/auth"). */
+    private static final PathPattern API = PathPatternParser.defaultInstance.parse("/api/**");
+    private static final PathPattern AUTH_API = PathPatternParser.defaultInstance.parse("/api/auth/**");
+
+    public static boolean isApi(ServerWebExchange exchange) {
+        return API.matches(exchange.getRequest().getPath().pathWithinApplication());
+    }
+
+    public static boolean isAuthApi(ServerWebExchange exchange) {
+        return AUTH_API.matches(exchange.getRequest().getPath().pathWithinApplication());
     }
 
     /** Runs {@code next} if the bucket of this key has a token, otherwise answers 429. */

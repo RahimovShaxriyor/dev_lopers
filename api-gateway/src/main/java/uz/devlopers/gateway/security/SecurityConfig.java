@@ -32,6 +32,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import uz.devlopers.gateway.exception.ProblemResponses;
+import uz.devlopers.gateway.filter.RateLimits;
 
 /**
  * First line of defence: the gateway checks the access token (RS256 signature, exp, iss, aud) before
@@ -83,7 +84,7 @@ public class SecurityConfig {
     }
 
     /**
-     * Public keys come from identity-service ({@link JwksKeySource}: cached, downloaded again at most every 30 s).
+     * Public keys come from identity-service ({@link JwksKeySource}: cached, downloaded again at most twice per 30 s).
      * The download is blocking, so it runs on the bounded elastic scheduler, not on a Netty event loop thread.
      */
     @Bean
@@ -112,7 +113,7 @@ public class SecurityConfig {
      */
     private static ServerAuthenticationConverter ignoreTokenOnAuthEndpoints() {
         ServerBearerTokenAuthenticationConverter bearer = new ServerBearerTokenAuthenticationConverter();
-        return exchange -> exchange.getRequest().getPath().value().startsWith("/api/auth/")
+        return exchange -> RateLimits.isAuthApi(exchange)
                 ? Mono.empty()
                 : bearer.convert(exchange);
     }
