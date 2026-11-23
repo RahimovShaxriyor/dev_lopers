@@ -34,7 +34,9 @@ npm run e2e         # real browser against the running system (needs `docker com
 
 `npm run e2e` (`scripts/e2e.mjs`) checks the site in a real browser against the real backend:
 - **Purchase:** signs up a new user and buys two tickets: event → seats → sign up → reserve → declined test card
-  → successful test card → QR tickets → ticket page after a reload → account → log out.
+  → successful test card → QR tickets → ticket page after a reload → reserve and cancel (the seat is free again)
+  → account → log out. If no event has free seats, it creates one through the API as the administrator
+  (`ADMIN_EMAIL` / `ADMIN_PASSWORD` or `IDENTITY_ADMIN_*` in `.env`).
 - **Layouts:** home page at 1440 / 768 / 390 px, without WebGL and with reduced motion.
 - **Fails on:** console errors (including Content-Security-Policy violations), failed requests, horizontal scrolling.
 

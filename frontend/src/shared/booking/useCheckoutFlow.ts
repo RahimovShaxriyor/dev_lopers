@@ -18,7 +18,7 @@ export type CheckoutStep =
   /** Payment done, the backend is still confirming (it retries by itself). */
   | { step: 'confirming'; bookings: BookingDto[] }
   /** Paid, but the tickets could not be loaded yet: retry, never lose them. */
-  | { step: 'ticketsError'; bookings: BookingDto[] }
+  | { step: 'ticketsError'; bookings: BookingDto[]; partial: boolean }
   /** {@code partial}: only some seats were paid, the others were released (expired, declined or cancelled). */
   | { step: 'done'; tickets: TicketDto[]; partial: boolean }
   | { step: 'expired' };
@@ -55,6 +55,12 @@ export function useCheckoutFlow(eventId: number) {
   const [problem, setProblem] = useState<CheckoutProblem>(null);
   const stored = useRef<StoredCheckout | null>(loadCheckout(eventId));
   const alive = useRef(true);
+  /** The current step, for async work that started in an earlier render (expiry vs. payment). */
+  const currentStep = useRef<CheckoutStep['step']>('restoring');
+
+  useEffect(() => {
+    currentStep.current = state.step;
+  }, [state.step]);
 
   useEffect(() => {
     alive.current = true;
@@ -89,18 +95,22 @@ export function useCheckoutFlow(eventId: number) {
         show({ step: 'done', tickets, partial });
       } catch (error) {
         setProblem({ error });
-        show({ step: 'ticketsError', bookings: confirmed });
+        show({ step: 'ticketsError', bookings: confirmed, partial });
       }
     },
     [booking, show, store],
   );
 
   /**
-   * Decides what to show from the real state of the bookings (after an error, an expiry or a cancel):
-   * confirmed ones -> tickets; nothing paid -> {@code otherwise}.
+   * Ends the checkout from the real state of the bookings (after an error, an expiry or a cancel):
+   * unpaid bookings are cancelled, so their seats are free again right away; confirmed ones become tickets;
+   * nothing paid -> {@code otherwise}.
    */
   const settle = useCallback(
     async (bookings: BookingDto[], otherwise: CheckoutStep) => {
+      await Promise.allSettled(
+        bookings.filter((item) => item.status === 'PENDING').map((item) => api.cancelBooking(item.id)),
+      );
       const paid = paidOutcome(bookings);
       if (paid) {
         await finish(paid.confirmed, paid.partial);
@@ -162,9 +172,10 @@ export function useCheckoutFlow(eventId: number) {
   };
 
   const pay = async (cardToken: string) => {
-    if (state.step !== 'payment') {
+    if (state.step !== 'payment' || currentStep.current !== 'payment') {
       return;
     }
+    currentStep.current = 'paying'; // an expiry that is already running must not end this checkout
     const bookingIds = state.bookings.map((item) => item.id);
     let keys: Record<string, string> = { ...(stored.current?.paymentKeys ?? {}) };
     setProblem(null);
@@ -229,22 +240,22 @@ export function useCheckoutFlow(eventId: number) {
     if (state.step !== 'payment') {
       return;
     }
-    await Promise.allSettled(
-      state.bookings.filter((item) => item.status === 'PENDING').map((item) => api.cancelBooking(item.id)),
-    );
     setProblem(null);
     const bookings = await Promise.all(state.bookings.map((item) => api.booking(item.id))).catch(() => state.bookings);
-    await settle(bookings, { step: 'review' });
+    await settle(bookings, { step: 'review' }); // settle cancels the unpaid ones
   };
 
-  /** The hold time is over (only while waiting for the visitor, never during a payment). */
+  /**
+   * The hold time of the order is over (the timer runs only while waiting for the visitor). The order cannot be
+   * completed any more: unpaid seats are released, paid ones are shown as tickets.
+   */
   const expire = useCallback(async () => {
     if (state.step !== 'payment') {
       return;
     }
     const bookings = await Promise.all(state.bookings.map((item) => api.booking(item.id))).catch(() => state.bookings);
-    if (bookings.some((item) => item.status === 'PENDING' && Date.parse(item.expiresAt) > serverNow())) {
-      return; // the server still holds the seats: keep waiting
+    if (currentStep.current !== 'payment') {
+      return; // the visitor started paying meanwhile: the payment decides
     }
     await settle(bookings, { step: 'expired' });
   }, [settle, state]);
@@ -252,7 +263,7 @@ export function useCheckoutFlow(eventId: number) {
   const retryTickets = () => {
     if (state.step === 'ticketsError') {
       setProblem(null);
-      void finish(state.bookings, false);
+      void finish(state.bookings, state.partial);
     }
   };
 

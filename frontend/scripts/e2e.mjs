@@ -9,7 +9,7 @@
 // It also opens the home page at 1440/768/390 px, without WebGL and with reduced motion, and fails on console
 // errors (including CSP violations), failed requests and horizontal scrolling. Screenshots: scripts/screenshots/.
 /* global document -- used inside page.evaluate(), which runs in the browser */
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const BASE = process.argv[2] ?? 'http://localhost:3000';
@@ -44,6 +44,68 @@ async function checkLayout(page, label) {
   }
 }
 
+/** Administrator from ADMIN_EMAIL / ADMIN_PASSWORD or IDENTITY_ADMIN_* in ../.env (same as e2e-smoke.sh). */
+function adminCredentials() {
+  let env = '';
+  try {
+    env = readFileSync(new URL('../../.env', import.meta.url), 'utf8');
+  } catch {
+    // no .env: only the environment variables
+  }
+  const fromEnv = (key) => env.match(new RegExp(`^${key}=(.*)$`, 'm'))?.[1]?.trim();
+  return {
+    email: process.env.ADMIN_EMAIL ?? fromEnv('IDENTITY_ADMIN_EMAIL'),
+    password: process.env.ADMIN_PASSWORD ?? fromEnv('IDENTITY_ADMIN_PASSWORD'),
+  };
+}
+
+async function api(path, { method = 'GET', body, token } = {}) {
+  const response = await fetch(`${BASE}/api${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`${method} ${path}: HTTP ${response.status} ${await response.text()}`);
+  }
+  return response.status === 204 ? null : response.json();
+}
+
+async function findEventWithFreeSeats() {
+  const events = (await api('/events?status=PUBLISHED&page=0&size=100')).items;
+  for (const event of events) {
+    const seats = await api(`/seats?eventId=${event.id}`);
+    if (seats.filter((seat) => seat.status === 'AVAILABLE').length >= 4) {
+      return event.id;
+    }
+  }
+  return null;
+}
+
+/** A published event with 6 seats, created by the administrator (repeated runs use up the demo seats). */
+async function createTestEvent() {
+  const { email, password } = adminCredentials();
+  if (!email || !password) {
+    throw new Error('No event with free seats and no admin credentials (ADMIN_EMAIL / ADMIN_PASSWORD)');
+  }
+  const { accessToken } = await api('/auth/login', { method: 'POST', body: { email, password } });
+  const startsAt = new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString();
+  const event = await api('/events', {
+    method: 'POST',
+    token: accessToken,
+    body: { title: `E2E Concert ${Date.now()}`, description: 'Created by scripts/e2e.mjs', venue: 'Test Hall', startsAt, status: 'PUBLISHED' },
+  });
+  await api('/seats', {
+    method: 'POST',
+    token: accessToken,
+    body: {
+      eventId: event.id,
+      seats: [1, 2, 3, 4, 5, 6].map((seatNumber) => ({ rowLabel: 'A', seatNumber, priceMinor: 12_000_000 })),
+    },
+  });
+  return event.id;
+}
+
 function step(name) {
   console.log(`  - ${name}`);
 }
@@ -73,18 +135,10 @@ try {
   watch(page, 'purchase');
   await page.goto(BASE, { waitUntil: 'networkidle' });
 
-  step('open an event with free seats');
-  const events = await page.evaluate(async () => (await (await fetch('/api/events?status=PUBLISHED&size=100')).json()).items);
-  let eventId = null;
-  for (const event of events) {
-    const seats = await page.evaluate(async (id) => (await fetch(`/api/seats?eventId=${id}`)).json(), event.id);
-    if (seats.filter((seat) => seat.status === 'AVAILABLE').length >= 4) {
-      eventId = event.id;
-      break;
-    }
-  }
+  step('open an event with free seats (created through the API if there is none)');
+  let eventId = await findEventWithFreeSeats();
   if (eventId === null) {
-    throw new Error('No published event with 4 free seats: run with SPRING_PROFILES_ACTIVE=dev or add seats');
+    eventId = await createTestEvent();
   }
   await page.goto(`${BASE}/events/${eventId}`, { waitUntil: 'networkidle' });
   await page.screenshot({ path: `${OUT}event.png` });
@@ -152,6 +206,24 @@ try {
   const visibleToJs = await page.evaluate(() => document.cookie.includes('chipta_refresh'));
   if (visibleToJs) {
     problems.push('the refresh cookie is readable from JavaScript');
+  }
+
+  step('cancel releases the held seat right away');
+  await page.goto(`${BASE}/events/${eventId}/seats`, { waitUntil: 'networkidle' });
+  const seatButton = page.locator('button[data-state="free"]').first();
+  const seatLabel = await seatButton.getAttribute('aria-label');
+  await seatButton.click();
+  await page.getByRole('button', { name: 'Продолжить' }).click();
+  await page.getByRole('button', { name: 'Забронировать' }).click();
+  await page.getByRole('button', { name: 'Отменить бронь' }).click();
+  // back to the order review: the selection is kept, the hold is gone
+  await page.getByRole('button', { name: 'Забронировать' }).waitFor();
+  const seatsAfter = await api(`/seats?eventId=${eventId}`);
+  const released = seatsAfter.some(
+    (seat) => seat.status === 'AVAILABLE' && seatLabel?.startsWith(`Ряд ${seat.rowLabel}, место ${seat.seatNumber},`),
+  );
+  if (!released) {
+    problems.push('cancel: the seat is still held after "Cancel the booking"');
   }
 
   step('account and log out');
