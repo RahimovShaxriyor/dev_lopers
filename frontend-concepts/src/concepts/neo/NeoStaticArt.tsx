@@ -26,7 +26,7 @@ export function NeoStaticArt() {
           CHIPTA
         </text>
         <text x="36" y="104" fill="#a5b4fc" fontSize="12" letterSpacing="4" fontFamily="'Exo 2 Variable', sans-serif">
-          LIVE · ADMIT ONE
+          {t('neo.hero.kicker').toUpperCase()}
         </text>
         <rect x="244" y="64" width="44" height="44" rx="6" fill="none" stroke="#a78bfa" strokeWidth="2" />
       </svg>

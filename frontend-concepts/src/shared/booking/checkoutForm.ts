@@ -7,6 +7,9 @@ export interface CheckoutForm {
   agree: boolean;
 }
 
+/** Order of the fields on the screen (the first invalid one gets the focus). */
+export const CHECKOUT_FIELDS = ['name', 'email', 'phone', 'agree'] as const;
+
 export const EMPTY_FORM: CheckoutForm = { name: '', email: '', phone: '+998 ', agree: false };
 
 export type CheckoutErrors = Partial<Record<keyof CheckoutForm, MessageKey>>;

@@ -6,6 +6,7 @@ import { formatMoney } from '../../shared/domain/format';
 import { seatLabel } from '../../shared/domain/seating';
 import { useEvent, useEventId, useSeats } from '../../shared/hooks/useEventData';
 import { useEventFacts } from '../../shared/hooks/useEventFacts';
+import { useFocusOnMount } from '../../shared/hooks/usePageChrome';
 import { useI18n } from '../../shared/i18n/context';
 import type { DemoEvent, Seat } from '../../shared/types';
 import { CheckoutFields } from '../../shared/ui/CheckoutFields';
@@ -32,7 +33,7 @@ function NeoCheckout({ event, seats }: { event: DemoEvent; seats: Seat[] }) {
   const { t, locale } = useI18n();
   const facts = useEventFacts(event);
   const order = useOrder(event.id, seats);
-  const checkout = useCheckout(event.id, order.seats);
+  const checkout = useCheckout(event.id, order.seats, 'neo');
 
   if (checkout.status.step === 'done') {
     return <NeoSuccess event={event} code={checkout.status.code} seats={checkout.status.seats} total={checkout.status.total} />;
@@ -110,6 +111,7 @@ function NeoCheckout({ event, seats }: { event: DemoEvent; seats: Seat[] }) {
 function NeoSuccess({ event, code, seats, total }: { event: DemoEvent; code: string; seats: readonly Seat[]; total: number }) {
   const { t, locale } = useI18n();
   const facts = useEventFacts(event);
+  const heading = useFocusOnMount<HTMLHeadingElement>();
   return (
     <motion.section
       className={styles.success}
@@ -118,7 +120,7 @@ function NeoSuccess({ event, code, seats, total }: { event: DemoEvent; code: str
       transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
       aria-labelledby="neo-success-title"
     >
-      <h1 id="neo-success-title" className={styles.eventTitle}>
+      <h1 id="neo-success-title" ref={heading} tabIndex={-1} className={styles.eventTitle}>
         {t('success.title')}
       </h1>
       <p className={styles.muted}>{t('success.text')}</p>

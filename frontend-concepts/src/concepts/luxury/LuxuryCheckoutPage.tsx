@@ -6,6 +6,7 @@ import { formatMoney } from '../../shared/domain/format';
 import { seatLabel } from '../../shared/domain/seating';
 import { useEvent, useEventId, useSeats } from '../../shared/hooks/useEventData';
 import { useEventFacts } from '../../shared/hooks/useEventFacts';
+import { useFocusOnMount } from '../../shared/hooks/usePageChrome';
 import { useI18n } from '../../shared/i18n/context';
 import type { DemoEvent, Seat } from '../../shared/types';
 import { CheckoutFields } from '../../shared/ui/CheckoutFields';
@@ -32,7 +33,7 @@ function Checkout({ event, seats }: { event: DemoEvent; seats: Seat[] }) {
   const { t, locale } = useI18n();
   const facts = useEventFacts(event);
   const order = useOrder(event.id, seats);
-  const checkout = useCheckout(event.id, order.seats);
+  const checkout = useCheckout(event.id, order.seats, 'lux');
 
   if (checkout.status.step === 'done') {
     return <Success event={event} code={checkout.status.code} seats={checkout.status.seats} total={checkout.status.total} />;
@@ -100,9 +101,10 @@ function Checkout({ event, seats }: { event: DemoEvent; seats: Seat[] }) {
 function Success({ event, code, seats, total }: { event: DemoEvent; code: string; seats: readonly Seat[]; total: number }) {
   const { t, locale } = useI18n();
   const facts = useEventFacts(event);
+  const heading = useFocusOnMount<HTMLHeadingElement>();
   return (
     <section className={styles.success} aria-labelledby="lux-success-title">
-      <h1 id="lux-success-title" className={styles.pageTitle}>
+      <h1 id="lux-success-title" ref={heading} tabIndex={-1} className={styles.pageTitle}>
         {t('success.title')}
       </h1>
       <p className={styles.lead}>{t('success.text')}</p>

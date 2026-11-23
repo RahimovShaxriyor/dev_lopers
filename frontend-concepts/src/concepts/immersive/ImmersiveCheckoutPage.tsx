@@ -6,6 +6,7 @@ import { formatMoney } from '../../shared/domain/format';
 import { seatLabel } from '../../shared/domain/seating';
 import { useEvent, useEventId, useSeats } from '../../shared/hooks/useEventData';
 import { useEventFacts } from '../../shared/hooks/useEventFacts';
+import { useFocusOnMount } from '../../shared/hooks/usePageChrome';
 import { useI18n } from '../../shared/i18n/context';
 import type { DemoEvent, Seat } from '../../shared/types';
 import { CheckoutFields } from '../../shared/ui/CheckoutFields';
@@ -37,7 +38,7 @@ function Checkout({ event, seats }: { event: DemoEvent; seats: Seat[] }) {
   const { t, locale } = useI18n();
   const facts = useEventFacts(event);
   const order = useOrder(event.id, seats);
-  const checkout = useCheckout(event.id, order.seats);
+  const checkout = useCheckout(event.id, order.seats, 'imm');
   const accent = { ['--accent' as string]: event.palette[0], ['--accent-2' as string]: event.palette[1] };
 
   if (checkout.status.step === 'done') {
@@ -45,9 +46,7 @@ function Checkout({ event, seats }: { event: DemoEvent; seats: Seat[] }) {
     return (
       <section className={styles.page} style={accent} aria-labelledby="imm-success-title">
         <div className={styles.success}>
-          <h1 id="imm-success-title" className={styles.pageTitle}>
-            {t('success.title')}
-          </h1>
+          <SuccessHeading text={t('success.title')} />
           <p className={styles.muted}>{t('success.text')}</p>
           <motion.div
             className={styles.ticket}
@@ -148,5 +147,15 @@ function Checkout({ event, seats }: { event: DemoEvent; seats: Seat[] }) {
         <p className={styles.muted}>{t('checkout.demoNote')}</p>
       </form>
     </div>
+  );
+}
+
+/** Gets the focus when the success screen replaces the form. */
+function SuccessHeading({ text }: { text: string }) {
+  const heading = useFocusOnMount<HTMLHeadingElement>();
+  return (
+    <h1 id="imm-success-title" ref={heading} tabIndex={-1} className={styles.pageTitle}>
+      {text}
+    </h1>
   );
 }

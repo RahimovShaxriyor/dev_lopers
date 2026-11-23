@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { readStorage, writeStorage } from '../storage';
 import { LOCALES, type Locale } from '../types';
 import { I18nContext, type I18n } from './context';
 import { en } from './messages.en';
@@ -10,7 +11,7 @@ const DICTIONARIES: Record<Locale, Record<MessageKey, string>> = { uz, ru, en };
 const STORAGE_KEY = 'chipta.locale';
 
 function initialLocale(): Locale {
-  const saved = localStorage.getItem(STORAGE_KEY);
+  const saved = readStorage(() => localStorage, STORAGE_KEY);
   return LOCALES.find((locale) => locale === saved) ?? 'ru';
 }
 
@@ -22,7 +23,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [locale]);
 
   const setLocale = useCallback((next: Locale) => {
-    localStorage.setItem(STORAGE_KEY, next);
+    writeStorage(() => localStorage, STORAGE_KEY, next);
     setLocaleState(next);
   }, []);
 

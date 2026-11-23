@@ -4,13 +4,21 @@ import { useMemo, useRef } from 'react';
 import { AdditiveBlending, CanvasTexture, Color, type Group, type Points } from 'three';
 import { seededRandom } from '../../shared/domain/random';
 import type { SceneProps } from '../../shared/ui/Scene3D';
+import { canvasTexture, useDisposeOnChange } from '../../shared/ui/threeResources';
 
 /**
  * Neo hero: a glass ticket inside glowing orbit rings and a field of light particles.
  * The camera follows the cursor a little (parallax). No post-processing: glow comes from emissive
  * materials and additive halo sprites, which is much cheaper.
  */
-export default function NeoScene({ animate }: SceneProps) {
+/** Texts printed on the ticket, in the page language. */
+export interface NeoTicketLabels {
+  subtitle: string;
+  seat: string;
+  place: string;
+}
+
+export default function NeoScene({ animate, labels }: SceneProps & { labels: NeoTicketLabels }) {
   return (
     <Canvas
       dpr={[1, 1.75]}
@@ -27,7 +35,7 @@ export default function NeoScene({ animate }: SceneProps) {
       <pointLight position={[-5, -2, 3]} intensity={30} color="#22d3ee" />
       <CameraRig enabled={animate} />
       <Float enabled={animate} speed={1.4} rotationIntensity={0.35} floatIntensity={0.6}>
-        <Ticket />
+        <Ticket labels={labels} />
       </Float>
       <Rings animate={animate} />
       <Particles animate={animate} />
@@ -35,8 +43,9 @@ export default function NeoScene({ animate }: SceneProps) {
   );
 }
 
-function Ticket() {
-  const face = useMemo(() => ticketFaceTexture(), []);
+function Ticket({ labels }: { labels: NeoTicketLabels }) {
+  const face = useMemo(() => ticketFaceTexture(labels), [labels]);
+  useDisposeOnChange(face);
   return (
     <group rotation={[0.18, -0.5, 0.06]}>
       <RoundedBox args={[3.2, 1.8, 0.08]} radius={0.12} smoothness={4}>
@@ -52,61 +61,61 @@ function Ticket() {
   );
 }
 
-/** Draws the ticket face once: neon frame, title, perforation and a QR-like block. */
-function ticketFaceTexture(): CanvasTexture {
+/** Draws the ticket face: neon frame, title, perforation and a QR-like block. Texts come in the page language. */
+function ticketFaceTexture(labels: NeoTicketLabels): CanvasTexture {
   const width = 1024;
   const height = 560;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  if (context) {
-    const gradient = context.createLinearGradient(0, 0, width, height);
-    gradient.addColorStop(0, 'rgba(124,58,237,0.55)');
-    gradient.addColorStop(1, 'rgba(8,145,178,0.35)');
-    context.fillStyle = gradient;
-    roundRect(context, 8, 8, width - 16, height - 16, 36);
-    context.fill();
-    context.lineWidth = 6;
-    context.strokeStyle = '#22d3ee';
-    context.shadowColor = '#22d3ee';
-    context.shadowBlur = 24;
-    context.stroke();
-    context.shadowBlur = 0;
+  const texture = canvasTexture(
+    width,
+    height,
+    (context) => {
+      const gradient = context.createLinearGradient(0, 0, width, height);
+      gradient.addColorStop(0, 'rgba(124,58,237,0.55)');
+      gradient.addColorStop(1, 'rgba(8,145,178,0.35)');
+      context.fillStyle = gradient;
+      roundRect(context, 8, 8, width - 16, height - 16, 36);
+      context.fill();
+      context.lineWidth = 6;
+      context.strokeStyle = '#22d3ee';
+      context.shadowColor = '#22d3ee';
+      context.shadowBlur = 24;
+      context.stroke();
+      context.shadowBlur = 0;
 
-    context.fillStyle = '#f5f3ff';
-    context.font = '700 96px "Exo 2 Variable", sans-serif';
-    context.fillText('CHIPTA', 64, 190);
-    context.fillStyle = '#a5f3fc';
-    context.font = '500 34px "Exo 2 Variable", sans-serif';
-    context.fillText('LIVE  ·  ADMIT ONE', 68, 250);
-    context.fillStyle = 'rgba(238,234,255,0.75)';
-    context.font = '400 30px "Inter Variable", sans-serif';
-    context.fillText('ROW  B   ·   SEAT  12', 68, 400);
-    context.fillText('TASHKENT  ·  20:00', 68, 450);
+      context.fillStyle = '#f5f3ff';
+      context.font = '700 96px "Exo 2 Variable", sans-serif';
+      context.fillText('CHIPTA', 64, 190);
+      context.fillStyle = '#a5f3fc';
+      context.font = '500 34px "Exo 2 Variable", sans-serif';
+      context.fillText(labels.subtitle.toUpperCase(), 68, 250, 620);
+      context.fillStyle = 'rgba(238,234,255,0.75)';
+      context.font = '400 30px "Inter Variable", sans-serif';
+      context.fillText(labels.seat, 68, 400, 620);
+      context.fillText(labels.place, 68, 450, 620);
 
-    // perforation
-    context.setLineDash([14, 14]);
-    context.strokeStyle = 'rgba(165,243,252,0.6)';
-    context.lineWidth = 4;
-    context.beginPath();
-    context.moveTo(720, 40);
-    context.lineTo(720, height - 40);
-    context.stroke();
-    context.setLineDash([]);
+      // perforation
+      context.setLineDash([14, 14]);
+      context.strokeStyle = 'rgba(165,243,252,0.6)';
+      context.lineWidth = 4;
+      context.beginPath();
+      context.moveTo(720, 40);
+      context.lineTo(720, height - 40);
+      context.stroke();
+      context.setLineDash([]);
 
-    // QR-like block (decoration)
-    const cell = 18;
-    for (let y = 0; y < 10; y++) {
-      for (let x = 0; x < 10; x++) {
-        if ((x * 7 + y * 13 + x * y) % 3 !== 0 || x < 3 && y < 3) {
-          context.fillStyle = 'rgba(245,243,255,0.9)';
-          context.fillRect(780 + x * cell, 190 + y * cell, cell - 3, cell - 3);
+      // QR-like block (decoration)
+      const cell = 18;
+      for (let y = 0; y < 10; y++) {
+        for (let x = 0; x < 10; x++) {
+          if ((x * 7 + y * 13 + x * y) % 3 !== 0 || (x < 3 && y < 3)) {
+            context.fillStyle = 'rgba(245,243,255,0.9)';
+            context.fillRect(780 + x * cell, 190 + y * cell, cell - 3, cell - 3);
+          }
         }
       }
-    }
-  }
-  const texture = new CanvasTexture(canvas);
+    },
+    ['700 96px "Exo 2 Variable"', '400 30px "Inter Variable"'],
+  );
   texture.anisotropy = 4;
   return texture;
 }
@@ -174,20 +183,19 @@ function Particles({ animate }: { animate: boolean }) {
 
 /** Soft round glow behind the ticket, drawn once into a small canvas texture. */
 function Halo({ color, size }: { color: string; size: number }) {
-  const texture = useMemo(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 128;
-    const context = canvas.getContext('2d');
-    if (context) {
-      const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64);
-      const rgb = new Color(color);
-      gradient.addColorStop(0, `rgba(${rgb.r * 255},${rgb.g * 255},${rgb.b * 255},0.4)`);
-      gradient.addColorStop(1, 'rgba(0,0,0,0)');
-      context.fillStyle = gradient;
-      context.fillRect(0, 0, 128, 128);
-    }
-    return new CanvasTexture(canvas);
-  }, [color]);
+  const texture = useMemo(
+    () =>
+      canvasTexture(128, 128, (context) => {
+        const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64);
+        const rgb = new Color(color);
+        gradient.addColorStop(0, `rgba(${rgb.r * 255},${rgb.g * 255},${rgb.b * 255},0.4)`);
+        gradient.addColorStop(1, 'rgba(0,0,0,0)');
+        context.fillStyle = gradient;
+        context.fillRect(0, 0, 128, 128);
+      }),
+    [color],
+  );
+  useDisposeOnChange(texture);
   return (
     <mesh position={[0, 0, -1.2]}>
       <planeGeometry args={[size, size * 0.7]} />

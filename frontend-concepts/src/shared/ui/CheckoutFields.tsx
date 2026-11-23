@@ -93,6 +93,7 @@ export function CheckoutFields({ form, errors, update, classes, idPrefix }: Prop
       <div className={classes.field}>
         <label className={classes.checkbox}>
           <input
+            id={id('agree')}
             type="checkbox"
             checked={form.agree}
             onChange={(event) => update('agree', event.target.checked)}

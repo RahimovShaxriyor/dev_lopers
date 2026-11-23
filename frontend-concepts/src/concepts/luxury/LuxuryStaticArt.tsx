@@ -11,7 +11,7 @@ export function LuxuryStaticArt() {
         <div key={angle} className={styles.staticTicket} style={{ transform: `rotate(${angle}deg) translateY(${index * -6}px)` }} aria-hidden="true">
           <span className={styles.staticTicketBand} />
           <span className={styles.staticTicketTitle}>Chipta</span>
-          <span className={styles.staticTicketLine}>Admit one · Row C · Seat {7 + index}</span>
+          <span className={styles.staticTicketLine}>{t('seats.seat', { row: 'C', number: 7 + index })}</span>
         </div>
       ))}
       {!hasWebGL() && <p className={styles.staticCaption}>{t('webgl.fallback')}</p>}

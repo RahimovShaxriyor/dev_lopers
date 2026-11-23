@@ -1,6 +1,7 @@
 import { motion } from 'motion/react';
 import { Link } from 'react-router';
 import { CONCEPTS } from '../concepts/registry';
+import { useDocumentTitle } from '../shared/hooks/usePageChrome';
 import { useI18n } from '../shared/i18n/context';
 import { LocaleSwitch } from '../shared/ui/LocaleSwitch';
 import styles from './ConceptsPage.module.css';
@@ -8,6 +9,7 @@ import styles from './ConceptsPage.module.css';
 /** Neutral page for choosing and comparing the three concepts. */
 export function ConceptsPage() {
   const { t } = useI18n();
+  useDocumentTitle(`${t('concepts.title')} (${t('demo.badge')})`);
   return (
     <main className={styles.page}>
       <header className={styles.header}>

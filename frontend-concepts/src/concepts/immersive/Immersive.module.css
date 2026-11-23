@@ -1055,6 +1055,14 @@ button.seat[data-state='free']:hover {
 }
 
 /* ---------- footer ---------- */
+.footerLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  font-weight: 600;
+}
+
 .footer {
   display: flex;
   flex-wrap: wrap;

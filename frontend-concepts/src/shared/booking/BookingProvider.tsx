@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { readStorage, writeStorage } from '../storage';
 import { BookingContext, type Booking } from './context';
 
 const STORAGE_KEY = 'chipta.demo.booking';
@@ -9,12 +10,29 @@ interface StoredSelection {
 }
 
 function load(): StoredSelection | null {
+  const raw = readStorage(() => sessionStorage, STORAGE_KEY);
+  if (!raw) {
+    return null;
+  }
   try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as StoredSelection) : null;
+    const value: unknown = JSON.parse(raw);
+    return isSelection(value) ? value : null;
   } catch {
     return null;
   }
+}
+
+/** The stored value may be old or edited by hand: use it only if it has the expected shape. */
+function isSelection(value: unknown): value is StoredSelection {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    Number.isInteger(candidate.eventId) &&
+    Array.isArray(candidate.seatIds) &&
+    candidate.seatIds.every((id) => Number.isInteger(id))
+  );
 }
 
 /**
@@ -25,11 +43,7 @@ export function BookingProvider({ children }: { children: ReactNode }) {
   const [selection, setSelection] = useState<StoredSelection | null>(load);
 
   const save = useCallback((next: StoredSelection | null) => {
-    if (next) {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } else {
-      sessionStorage.removeItem(STORAGE_KEY);
-    }
+    writeStorage(() => sessionStorage, STORAGE_KEY, next ? JSON.stringify(next) : null);
     setSelection(next);
   }, []);
 

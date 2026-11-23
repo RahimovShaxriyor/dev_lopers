@@ -95,8 +95,10 @@ How the scenes are kept light:
 - **Loading.** three.js (~240 KB gzip) is downloaded only when a 3D hero is actually shown.
 - **Phones and tablets** (≤ 767 px or touch screens up to 1024 px) get a static CSS/SVG version instead of WebGL.
 - **No WebGL or a WebGL error:** the static version is shown, with a short note.
-- **Reduced motion.** With `prefers-reduced-motion` the scene is drawn once and stays still (`frameloop="demand"`),
-  and all Motion and CSS animations are reduced.
+- **Reduced motion.** With `prefers-reduced-motion`:
+  - the scene is drawn once and stays still (`frameloop="demand"`);
+  - Motion and CSS animations are reduced;
+  - scroll-linked effects (parallax, card tilt) are switched off.
 - **Rendering.** There is no post-processing: glow comes from emissive and additive materials.
   The device pixel ratio is capped at 1.5–1.75.
 
@@ -110,4 +112,7 @@ GSAP is not used: Motion covers everything here.
 - **Seats** are buttons with a full spoken label ("Row B, seat 7, 250 000 so'm, taken") and `aria-pressed`.
   Taken seats are `aria-disabled` and explain why they cannot be chosen.
 - **Form errors** are linked to their fields (`aria-describedby`, `aria-invalid`).
-- **Live regions** announce result counts and seat messages.
+- **Live regions** announce result counts, seat messages and the featured event of the Immersive hero.
+- **Focus.** After a failed submit, focus moves to the first invalid field; after the demo booking, to the
+  success heading.
+- **Language.** The tab title follows the language, and so do the texts printed on the 3D tickets.

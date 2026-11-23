@@ -999,6 +999,14 @@ button.seat[data-state='free']:hover {
 }
 
 /* ---------- footer ---------- */
+.footerLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  font-weight: 600;
+}
+
 .footer {
   display: grid;
   grid-template-columns: auto 1fr;

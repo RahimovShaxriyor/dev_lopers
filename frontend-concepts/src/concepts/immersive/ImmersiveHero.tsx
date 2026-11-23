@@ -54,6 +54,10 @@ export function ImmersiveHero({ events }: { events: readonly DemoEvent[] }) {
         <p className={styles.kicker}>
           {t('immersive.hero.kicker')} · {index + 1}/{events.length}
         </p>
+        {/* stays mounted, so screen readers announce every change of the featured event */}
+        <p className="visually-hidden" aria-live="polite">
+          {event.title}
+        </p>
         <AnimatePresence mode="wait">
           <HeroText key={event.id} event={event} />
         </AnimatePresence>
@@ -96,7 +100,6 @@ function HeroText({ event }: { event: DemoEvent }) {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -30 }}
       transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-      aria-live="polite"
     >
       <h1 className={styles.heroTitle}>{event.title}</h1>
       <p className={styles.heroMeta}>

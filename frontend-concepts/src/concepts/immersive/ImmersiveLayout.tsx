@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { Link, useLocation, useOutlet } from 'react-router';
 import { useHashScroll } from '../../shared/hooks/useHashScroll';
+import { useDocumentTitle } from '../../shared/hooks/usePageChrome';
 import { useI18n } from '../../shared/i18n/context';
 import { LocaleSwitch } from '../../shared/ui/LocaleSwitch';
 import styles from './Immersive.module.css';
@@ -11,6 +12,7 @@ export function ImmersiveLayout() {
   const location = useLocation();
   const outlet = useOutlet();
   useHashScroll();
+  useDocumentTitle(`${t('concepts.immersive.name')} — Chipta (${t('demo.badge')})`);
 
   return (
     <div className={styles.root}>
@@ -48,6 +50,10 @@ export function ImmersiveLayout() {
           chipta<span aria-hidden="true">.</span>
         </span>
         <p>{t('footer.about')}</p>
+        {/* always visible, also on phones where the header navigation is hidden */}
+        <Link to="/concepts" className={styles.footerLink}>
+          ← {t('nav.concepts')}
+        </Link>
         <p className={styles.footerNote}>
           {t('footer.rights')} · {t('demo.notice')}
         </p>

@@ -11,6 +11,7 @@ import {
 } from 'three';
 import { seededRandom } from '../../shared/domain/random';
 import type { SceneProps } from '../../shared/ui/Scene3D';
+import { useDisposeOnChange } from '../../shared/ui/threeResources';
 
 export interface StageSceneProps {
   /** Colours of the current event: the light beams change with the event. */
@@ -45,6 +46,7 @@ export default function StageScene({ animate, palette }: SceneProps & StageScene
 
 function Stage({ color }: { color: string }) {
   const glow = useMemo(() => radialGlow(color), [color]);
+  useDisposeOnChange(glow);
   return (
     <group position={[0, -1.2, -6]}>
       <mesh position={[0, 0.4, 0]}>
@@ -100,6 +102,7 @@ const BEAMS = [-4.5, -2.2, 0, 2.2, 4.5];
 
 function Beams({ palette, animate }: { palette: readonly [string, string, string]; animate: boolean }) {
   const texture = useMemo(() => beamTexture(), []);
+  useDisposeOnChange(texture);
   const beams = useRef<(Group | null)[]>([]);
   useFrame(({ clock }) => {
     if (!animate) {

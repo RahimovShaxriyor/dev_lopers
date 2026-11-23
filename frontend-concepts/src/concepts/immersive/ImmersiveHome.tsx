@@ -1,4 +1,4 @@
-import { motion, useScroll, useTransform } from 'motion/react';
+import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
 import { useRef } from 'react';
 import { Link } from 'react-router';
 import { dateParts, formatMoney } from '../../shared/domain/format';
@@ -104,6 +104,7 @@ export function ImmersiveHome() {
 function DepthCard({ event }: { event: DemoEvent }) {
   const { t, locale } = useI18n();
   const ref = useRef<HTMLLIElement>(null);
+  const reducedMotion = useReducedMotion();
   const { scrollYProgress } = useScroll({ target: ref, offset: ['start end', 'center center'] });
   const rotateX = useTransform(scrollYProgress, [0, 1], [18, 0]);
   const scale = useTransform(scrollYProgress, [0, 1], [0.88, 1]);
@@ -114,7 +115,11 @@ function DepthCard({ event }: { event: DemoEvent }) {
     <motion.li
       ref={ref}
       className={styles.depthCard}
-      style={{ rotateX, scale, opacity, ['--accent' as string]: event.palette[0] }}
+      style={
+        reducedMotion
+          ? { ['--accent' as string]: event.palette[0] }
+          : { rotateX, scale, opacity, ['--accent' as string]: event.palette[0] }
+      }
     >
       <Poster event={event} variant="cinema" className={styles.depthPoster} />
       <div className={styles.depthShade} aria-hidden="true" />

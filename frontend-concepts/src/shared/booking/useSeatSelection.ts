@@ -4,12 +4,15 @@ import { useI18n } from '../i18n/context';
 import type { Seat } from '../types';
 import { useBooking } from './context';
 
+const ZERO_WIDTH_SPACE = String.fromCharCode(0x200b);
+
 /** Seat map state shared by all concepts: what is selected, the total and the last rule violation. */
 export function useSeatSelection(eventId: number, seats: readonly Seat[]) {
   const { t } = useI18n();
   const booking = useBooking();
   const selectedIds = booking.seatIdsFor(eventId);
-  const [message, setMessage] = useState<string | null>(null);
+  // the reason is stored, not the text: the message follows a language switch
+  const [problem, setProblem] = useState<{ reason: 'LIMIT' | 'UNAVAILABLE'; count: number } | null>(null);
 
   const selectedSeats = useMemo(
     () => seats.filter((seat) => selectedIds.includes(seat.id)),
@@ -20,13 +23,18 @@ export function useSeatSelection(eventId: number, seats: readonly Seat[]) {
     const result = toggleSeat(selectedIds, seat);
     if (result.ok) {
       booking.setSeatIds(eventId, result.selected);
-      setMessage(null);
+      setProblem(null);
     } else {
-      setMessage(
-        result.reason === 'LIMIT' ? t('seats.limit', { max: MAX_SEATS_PER_ORDER }) : t('seats.unavailable'),
-      );
+      setProblem((current) => ({ reason: result.reason, count: (current?.count ?? 0) + 1 }));
     }
   };
+
+  let message: string | null = null;
+  if (problem) {
+    const text = problem.reason === 'LIMIT' ? t('seats.limit', { max: MAX_SEATS_PER_ORDER }) : t('seats.unavailable');
+    // an invisible character that alternates, so screen readers announce the same message again
+    message = problem.count % 2 === 0 ? text + ZERO_WIDTH_SPACE : text;
+  }
 
   return {
     selectedIds,

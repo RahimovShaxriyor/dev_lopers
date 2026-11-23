@@ -1,8 +1,15 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { totalPrice } from '../domain/seating';
 import type { Seat } from '../types';
 import { useBooking } from './context';
-import { demoBookingCode, EMPTY_FORM, validateCheckout, type CheckoutErrors, type CheckoutForm } from './checkoutForm';
+import {
+  CHECKOUT_FIELDS,
+  demoBookingCode,
+  EMPTY_FORM,
+  validateCheckout,
+  type CheckoutErrors,
+  type CheckoutForm,
+} from './checkoutForm';
 
 export type CheckoutStatus =
   | { step: 'form' }
@@ -13,13 +20,20 @@ export type CheckoutStatus =
 /** Demo "processing" time, so the button state is visible. Nothing is sent anywhere. */
 const DEMO_PROCESSING_MS = 900;
 
-/** Checkout form state shared by all concepts. Submitting only simulates a booking: no API call, no payment. */
-export function useCheckout(eventId: number, orderSeats: readonly Seat[]) {
+/**
+ * Checkout form state shared by all concepts. Submitting only simulates a booking: no API call, no payment.
+ * {@code idPrefix} must match the one given to CheckoutFields: it is used to focus the first invalid field.
+ */
+export function useCheckout(eventId: number, orderSeats: readonly Seat[], idPrefix: string) {
   const booking = useBooking();
   const [form, setForm] = useState<CheckoutForm>(EMPTY_FORM);
   const [errors, setErrors] = useState<CheckoutErrors>({});
   const [submitted, setSubmitted] = useState(false);
   const [status, setStatus] = useState<CheckoutStatus>({ step: 'form' });
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // leaving the page during "processing" cancels the demo booking (the selection is kept)
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   const update = <K extends keyof CheckoutForm>(field: K, value: CheckoutForm[K]) => {
     const next = { ...form, [field]: value };
@@ -37,12 +51,14 @@ export function useCheckout(eventId: number, orderSeats: readonly Seat[]) {
     setSubmitted(true);
     const found = validateCheckout(form);
     setErrors(found);
-    if (Object.keys(found).length > 0) {
+    const firstInvalid = CHECKOUT_FIELDS.find((field) => found[field]);
+    if (firstInvalid) {
+      document.getElementById(`${idPrefix}-${firstInvalid}`)?.focus();
       return;
     }
     const snapshot = [...orderSeats];
     setStatus({ step: 'submitting' });
-    setTimeout(() => {
+    timer.current = setTimeout(() => {
       const seed = eventId * 7919 + snapshot.reduce((sum, seat) => sum + seat.id, 0);
       setStatus({ step: 'done', code: demoBookingCode(seed), seats: snapshot, total: totalPrice(snapshot) });
       booking.clear();

@@ -1,4 +1,4 @@
-import { motion, useScroll, useTransform } from 'motion/react';
+import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
 import { Link } from 'react-router';
 import { useEvent, useEventId } from '../../shared/hooks/useEventData';
 import { useEventFacts } from '../../shared/hooks/useEventFacts';
@@ -27,6 +27,7 @@ export function ImmersiveEventPage() {
 function Details({ event }: { event: DemoEvent }) {
   const { t } = useI18n();
   const facts = useEventFacts(event);
+  const reducedMotion = useReducedMotion();
   const { scrollY } = useScroll();
   // the poster moves slower than the page: parallax depth
   const posterY = useTransform(scrollY, [0, 600], [0, 180]);
@@ -35,7 +36,7 @@ function Details({ event }: { event: DemoEvent }) {
   return (
     <article style={{ ['--accent' as string]: event.palette[0], ['--accent-2' as string]: event.palette[1] }}>
       <header className={styles.eventHero}>
-        <motion.div className={styles.eventBackdrop} style={{ y: posterY, scale: posterScale }}>
+        <motion.div className={styles.eventBackdrop} style={reducedMotion ? undefined : { y: posterY, scale: posterScale }}>
           <Poster event={event} variant="cinema" className={styles.heroPoster} />
         </motion.div>
         <div className={styles.heroShade} aria-hidden="true" />

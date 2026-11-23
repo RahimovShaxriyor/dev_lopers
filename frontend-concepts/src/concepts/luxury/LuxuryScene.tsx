@@ -3,18 +3,26 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { useMemo, useRef } from 'react';
 import { CanvasTexture, SRGBColorSpace, type Group } from 'three';
 import type { SceneProps } from '../../shared/ui/Scene3D';
+import { canvasTexture, useDisposeOnChange } from '../../shared/ui/threeResources';
 
 const TICKETS = [
-  { title: 'Silk Road Symphony', seat: 'Row C · Seat 7', accent: '#c8a46b', position: [-0.95, -0.1, -0.4], rotation: [0.05, 0.35, 0.22] },
-  { title: 'The Last Caravan', seat: 'Row A · Seat 3', accent: '#9f7aea', position: [0, 0.12, 0], rotation: [0.02, 0.05, -0.02] },
-  { title: 'Jazz on the Roof', seat: 'Row E · Seat 11', accent: '#d97757', position: [0.95, -0.05, -0.35], rotation: [0.05, -0.32, -0.2] },
+  { title: 'Silk Road Symphony', row: 'C', seat: 7, accent: '#c8a46b', position: [-0.95, -0.1, -0.4], rotation: [0.05, 0.35, 0.22] },
+  { title: 'The Last Caravan', row: 'A', seat: 3, accent: '#9f7aea', position: [0, 0.12, 0], rotation: [0.02, 0.05, -0.02] },
+  { title: 'Jazz on the Roof', row: 'E', seat: 11, accent: '#d97757', position: [0.95, -0.05, -0.35], rotation: [0.05, -0.32, -0.2] },
 ] as const;
+
+/** Texts printed on the tickets, in the page language. */
+export interface LuxuryTicketLabels {
+  /** "Row {row}, seat {number}" from the dictionary, still with the placeholders. */
+  seatTemplate: (row: string, seat: number) => string;
+  demo: string;
+}
 
 /**
  * Luxury hero: three paper tickets fanned out on a soft shadow. The fan tilts towards the cursor with a
  * damped spring, which feels like a physical object rather than an animation.
  */
-export default function LuxuryScene({ animate }: SceneProps) {
+export default function LuxuryScene({ animate, labels }: SceneProps & { labels: LuxuryTicketLabels }) {
   return (
     <Canvas
       dpr={[1, 1.75]}
@@ -30,13 +38,13 @@ export default function LuxuryScene({ animate }: SceneProps) {
       <ambientLight intensity={1.1} />
       <directionalLight position={[3, 5, 4]} intensity={1.6} />
       <directionalLight position={[-4, 2, 2]} intensity={0.6} color="#fde7c8" />
-      <TiltingFan animate={animate} />
+      <TiltingFan animate={animate} labels={labels} />
       <ContactShadows position={[0, -1.45, 0]} opacity={0.35} scale={9} blur={2.6} far={3} frames={animate ? Infinity : 1} />
     </Canvas>
   );
 }
 
-function TiltingFan({ animate }: { animate: boolean }) {
+function TiltingFan({ animate, labels }: { animate: boolean; labels: LuxuryTicketLabels }) {
   const group = useRef<Group>(null);
   const { pointer } = useThree();
   const velocity = useRef({ x: 0, y: 0 });
@@ -62,7 +70,14 @@ function TiltingFan({ animate }: { animate: boolean }) {
     <group ref={group}>
       {TICKETS.map((ticket, index) => (
         <Float key={ticket.title} enabled={animate} speed={1.1 + index * 0.2} rotationIntensity={0.15} floatIntensity={0.35}>
-          <PaperTicket {...ticket} />
+          <PaperTicket
+            title={ticket.title}
+            seat={labels.seatTemplate(ticket.row, ticket.seat)}
+            demo={labels.demo}
+            accent={ticket.accent}
+            position={ticket.position}
+            rotation={ticket.rotation}
+          />
         </Float>
       ))}
     </group>
@@ -72,13 +87,15 @@ function TiltingFan({ animate }: { animate: boolean }) {
 interface PaperTicketProps {
   title: string;
   seat: string;
+  demo: string;
   accent: string;
   position: readonly [number, number, number];
   rotation: readonly [number, number, number];
 }
 
-function PaperTicket({ title, seat, accent, position, rotation }: PaperTicketProps) {
-  const face = useMemo(() => paperFace(title, seat, accent), [title, seat, accent]);
+function PaperTicket({ title, seat, demo, accent, position, rotation }: PaperTicketProps) {
+  const face = useMemo(() => paperFace(title, seat, demo, accent), [title, seat, demo, accent]);
+  useDisposeOnChange(face);
   return (
     <group position={position as [number, number, number]} rotation={rotation as [number, number, number]}>
       <RoundedBox args={[1.5, 2.4, 0.03]} radius={0.06} smoothness={4}>
@@ -94,50 +111,49 @@ function PaperTicket({ title, seat, accent, position, rotation }: PaperTicketPro
 }
 
 /** Ticket face: serif title, gold band, thin lines - like letterpress on thick paper. */
-function paperFace(title: string, seat: string, accent: string): CanvasTexture {
+function paperFace(title: string, seat: string, demo: string, accent: string): CanvasTexture {
   const width = 600;
   const height = 980;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  if (context) {
-    context.fillStyle = '#fbf8f3';
-    context.fillRect(0, 0, width, height);
-    context.fillStyle = accent;
-    context.fillRect(0, 0, width, 150);
-    context.fillStyle = '#fbf8f3';
-    context.font = '600 44px "Cormorant Variable", serif';
-    context.fillText('CHIPTA', 44, 96);
+  const texture = canvasTexture(
+    width,
+    height,
+    (context) => {
+      context.fillStyle = '#fbf8f3';
+      context.fillRect(0, 0, width, height);
+      context.fillStyle = accent;
+      context.fillRect(0, 0, width, 150);
+      context.fillStyle = '#fbf8f3';
+      context.font = '600 44px "Cormorant Variable", serif';
+      context.fillText('CHIPTA', 44, 96);
 
-    context.fillStyle = '#1c1917';
-    context.font = '500 64px "Cormorant Variable", serif';
-    wrap(context, title, 44, 290, width - 88, 70);
+      context.fillStyle = '#1c1917';
+      context.font = '500 64px "Cormorant Variable", serif';
+      wrap(context, title, 44, 290, width - 88, 70);
 
-    context.strokeStyle = 'rgba(28,25,23,0.25)';
-    context.lineWidth = 2;
-    for (const y of [520, 640]) {
+      context.strokeStyle = 'rgba(28,25,23,0.25)';
+      context.lineWidth = 2;
+      for (const y of [520, 640]) {
+        context.beginPath();
+        context.moveTo(44, y);
+        context.lineTo(width - 44, y);
+        context.stroke();
+      }
+      context.fillStyle = 'rgba(28,25,23,0.7)';
+      context.font = '400 34px "Inter Variable", sans-serif';
+      context.fillText(seat, 44, 600, width - 88);
+
+      context.setLineDash([10, 12]);
       context.beginPath();
-      context.moveTo(44, y);
-      context.lineTo(width - 44, y);
+      context.moveTo(0, 820);
+      context.lineTo(width, 820);
       context.stroke();
-    }
-    context.fillStyle = 'rgba(28,25,23,0.7)';
-    context.font = '400 34px "Inter Variable", sans-serif';
-    context.fillText(seat, 44, 600);
-    context.fillText('Admit one', 44, 720);
-
-    context.setLineDash([10, 12]);
-    context.beginPath();
-    context.moveTo(0, 820);
-    context.lineTo(width, 820);
-    context.stroke();
-    context.setLineDash([]);
-    context.fillStyle = accent;
-    context.font = 'italic 500 40px "Cormorant Variable", serif';
-    context.fillText('Demo', 44, 905);
-  }
-  const texture = new CanvasTexture(canvas);
+      context.setLineDash([]);
+      context.fillStyle = accent;
+      context.font = 'italic 500 40px "Cormorant Variable", serif';
+      context.fillText(demo, 44, 905);
+    },
+    ['500 64px "Cormorant Variable"', '400 34px "Inter Variable"'],
+  );
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = 4;
   return texture;

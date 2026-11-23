@@ -1,4 +1,4 @@
-import { lazy } from 'react';
+import { lazy, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { useI18n } from '../../shared/i18n/context';
 import { Scene3D } from '../../shared/ui/Scene3D';
@@ -15,6 +15,10 @@ const reveal = (delay: number) => ({
 
 export function LuxuryHero() {
   const { t } = useI18n();
+  const labels = useMemo(
+    () => ({ seatTemplate: (row: string, seat: number) => t('seats.seat', { row, number: seat }), demo: t('demo.badge') }),
+    [t],
+  );
   return (
     <section className={styles.hero} aria-labelledby="lux-hero-title">
       <div className={styles.heroText}>
@@ -33,7 +37,7 @@ export function LuxuryHero() {
         </motion.a>
       </div>
       <div className={styles.heroScene}>
-        <Scene3D scene={LuxuryScene} fallback={<LuxuryStaticArt />} />
+        <Scene3D scene={LuxuryScene} sceneProps={{ labels }} fallback={<LuxuryStaticArt />} />
       </div>
     </section>
   );

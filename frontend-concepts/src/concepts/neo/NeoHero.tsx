@@ -1,5 +1,6 @@
-import { lazy } from 'react';
-import { motion, useScroll, useTransform } from 'motion/react';
+import { lazy, useMemo } from 'react';
+import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
+import { DEMO_EVENTS } from '../../shared/data/events';
 import { useI18n } from '../../shared/i18n/context';
 import { Scene3D } from '../../shared/ui/Scene3D';
 import styles from './Neo.module.css';
@@ -8,7 +9,17 @@ import { NeoStaticArt } from './NeoStaticArt';
 const NeoScene = lazy(() => import('./NeoScene'));
 
 export function NeoHero() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const reducedMotion = useReducedMotion();
+  // stable object: a new one would redraw the ticket texture on every render of the page
+  const labels = useMemo(
+    () => ({
+      subtitle: t('neo.hero.kicker'),
+      seat: t('seats.seat', { row: 'B', number: 12 }),
+      place: `${DEMO_EVENTS[0]?.city[locale] ?? ''} · 20:00`,
+    }),
+    [t, locale],
+  );
   const { scrollY } = useScroll();
   // the scene moves slower than the page and fades out: a sense of depth while scrolling
   const sceneY = useTransform(scrollY, [0, 600], [0, 120]);
@@ -16,8 +27,12 @@ export function NeoHero() {
 
   return (
     <section className={styles.hero} aria-labelledby="neo-hero-title">
-      <motion.div className={styles.heroScene} style={{ y: sceneY, opacity: sceneOpacity }}>
-        <Scene3D scene={NeoScene} fallback={<NeoStaticArt />} />
+      <motion.div className={styles.heroScene} style={reducedMotion ? undefined : { y: sceneY, opacity: sceneOpacity }}>
+        <Scene3D
+          scene={NeoScene}
+          sceneProps={{ labels }}
+          fallback={<NeoStaticArt />}
+        />
       </motion.div>
       <div className={styles.heroContent}>
         <motion.p

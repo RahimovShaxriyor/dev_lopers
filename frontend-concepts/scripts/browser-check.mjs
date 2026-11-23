@@ -8,7 +8,7 @@
 // booking flow (event -> seats -> checkout -> demo success) and repeats key pages without WebGL and
 // with prefers-reduced-motion. Exit code 1 if any problem was found.
 import { mkdirSync } from 'node:fs';
-/* global document -- used inside page.evaluate(), which runs in the browser */
+/* global document, window -- used inside page.evaluate(), which runs in the browser */
 import { chromium } from 'playwright-core';
 
 const BASE = process.argv[2] ?? 'http://localhost:5173';
@@ -71,6 +71,9 @@ async function bookingFlow(context, concept, label) {
   if (errorsShown === 0) {
     problems.push(`${label} checkout: empty form was accepted`);
   }
+  if (!(await page.evaluate(() => document.activeElement?.getAttribute('aria-invalid') === 'true'))) {
+    problems.push(`${label} checkout: focus did not move to the first invalid field`);
+  }
   await page.getByLabel(/Имя и фамилия|Full name|Ism va familiya/).fill('Demo User');
   await page.getByLabel(/Электронная почта|Email|Elektron pochta/).fill('demo@example.com');
   await page.getByLabel(/Телефон|Phone|Telefon/).fill('+998 90 123 45 67');
@@ -79,6 +82,12 @@ async function bookingFlow(context, concept, label) {
   await page.getByRole('button', { name: /Продолжить \(демо\)|Continue \(demo\)|Davom etish \(demo\)/ }).click();
   await page.getByText(/DEMO-[A-Z0-9]{6}/).waitFor({ timeout: 5000 });
   await page.waitForTimeout(900);
+  if ((await page.evaluate(() => document.activeElement?.tagName)) !== 'H1') {
+    problems.push(`${label} success: focus is not on the success heading`);
+  }
+  if ((await page.locator('a[href="/concepts"]:visible').count()) === 0) {
+    problems.push(`${label}: no visible link back to /concepts`);
+  }
   await page.screenshot({ path: `${OUT}${concept}-success-${label}.png` });
   await page.close();
 }
@@ -102,6 +111,23 @@ try {
       await context.close();
     }
   }
+  // header link "#events" from an inner page scrolls to the list (after the page transition)
+  for (const concept of CONCEPTS) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await open(context, `/concept/${concept}/event/1`, `${concept} hash-link`, null);
+    await page.locator(`header a[href$="#events"]`).first().click();
+    await page.waitForTimeout(1500);
+    const visible = await page.evaluate(() => {
+      const box = document.getElementById('events')?.getBoundingClientRect();
+      return Boolean(box && box.top < window.innerHeight && box.bottom > 0);
+    });
+    if (!visible) {
+      problems.push(`${concept}: header link to #events did not scroll to the events`);
+    }
+    await page.close();
+    await context.close();
+  }
+
   // without WebGL and with reduced motion
   const noWebgl = await chromium.launch({ executablePath: CHROME, args: ['--disable-webgl', '--disable-3d-apis'] });
   for (const concept of CONCEPTS) {
