@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import uz.devlopers.common.exception.ConflictException;
 import uz.devlopers.common.exception.NotFoundException;
+import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.ticket.dto.IssueTicketRequest;
 import uz.devlopers.ticket.dto.TicketResponse;
 import uz.devlopers.ticket.dto.TicketValidationResponse;
@@ -59,19 +60,26 @@ public class TicketService {
         }
     }
 
+    /** Only the owner or an admin can see a ticket (it contains the QR token); others get 404. */
     @Transactional(readOnly = true)
-    public TicketResponse get(UUID id) {
+    public TicketResponse get(UUID id, CurrentUser user) {
         return ticketRepository.findById(id)
+                .filter(ticket -> canSee(ticket, user))
                 .map(ticketMapper::toResponse)
                 .orElseThrow(() -> new NotFoundException("TICKET_NOT_FOUND", "Ticket " + id + " not found"));
     }
 
     @Transactional(readOnly = true)
-    public TicketResponse getByBooking(Long bookingId) {
+    public TicketResponse getByBooking(Long bookingId, CurrentUser user) {
         return ticketRepository.findByBookingId(bookingId)
+                .filter(ticket -> canSee(ticket, user))
                 .map(ticketMapper::toResponse)
                 .orElseThrow(() -> new NotFoundException("TICKET_NOT_FOUND",
                         "Ticket for booking " + bookingId + " not found"));
+    }
+
+    private static boolean canSee(Ticket ticket, CurrentUser user) {
+        return ticket.getUserId().equals(user.id()) || user.isAdmin();
     }
 
     @Transactional(readOnly = true)

@@ -6,6 +6,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static uz.devlopers.common.security.TestJwts.service;
+import static uz.devlopers.common.security.TestJwts.user;
 
 import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
@@ -23,6 +25,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import uz.devlopers.seat.TestcontainersConfiguration;
+import uz.devlopers.common.security.Roles;
 import uz.devlopers.seat.client.EventClient;
 import uz.devlopers.seat.dto.EventSummary;
 import uz.devlopers.seat.repository.SeatRepository;
@@ -188,23 +191,38 @@ class SeatControllerIntegrationTest {
         return ((Number) JsonPath.read(response, "$[0].id")).longValue();
     }
 
+    @Test
+    void onlyStaffCreatesSeatsAndOnlyServicesHold() throws Exception {
+        String body = """
+                {"eventId":%d,"seats":[{"rowLabel":"Z","seatNumber":1,"priceMinor":100}]}
+                """.formatted(eventId);
+        mockMvc.perform(post("/api/seats").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/seats").with(user("user-1")).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/internal/seats/{id}/hold", 1).with(user("user-1"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"holdToken\":\"" + UUID.randomUUID() + "\",\"heldUntil\":\"2030-01-01T00:00:00Z\"}"))
+                .andExpect(status().isForbidden());
+    }
+
     private ResultActions createSeatRequest(String row, int number, long priceMinor) throws Exception {
         String body = """
                 {"eventId":%d,"seats":[{"rowLabel":"%s","seatNumber":%d,"priceMinor":%d}]}
                 """.formatted(eventId, row, number, priceMinor);
-        return mockMvc.perform(post("/api/seats").contentType(MediaType.APPLICATION_JSON).content(body));
+        return mockMvc.perform(post("/api/seats").with(user("organizer-1", Roles.USER, Roles.ORGANIZER)).contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
     private ResultActions hold(long seatId, UUID token, Instant until) throws Exception {
         String body = """
                 {"holdToken":"%s","heldUntil":"%s"}
                 """.formatted(token, until);
-        return mockMvc.perform(post("/internal/seats/{id}/hold", seatId)
+        return mockMvc.perform(post("/internal/seats/{id}/hold", seatId).with(service("booking-service"))
                 .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
     private ResultActions tokenCall(long seatId, String action, UUID token) throws Exception {
-        return mockMvc.perform(post("/internal/seats/{id}/" + action, seatId)
+        return mockMvc.perform(post("/internal/seats/{id}/" + action, seatId).with(service("booking-service"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"holdToken\":\"" + token + "\"}"));
     }
 }

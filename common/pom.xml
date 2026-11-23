@@ -12,7 +12,7 @@
 
     <artifactId>common</artifactId>
     <name>common</name>
-    <description>Technical code shared by the Spring MVC services (errors, clock, HTTP clients). No business logic.</description>
+    <description>Technical code shared by the Spring MVC services (errors, clock, HTTP clients, JWT security). No business logic.</description>
 
     <dependencies>
         <dependency>
@@ -27,10 +27,38 @@
             <groupId>org.springframework</groupId>
             <artifactId>spring-tx</artifactId>
         </dependency>
+        <!-- Every service is an OAuth2 resource server: it checks the JWT issued by identity-service -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Used by TestJwts (packaged in the test-jar that the services use in their tests) -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-resource-server-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
+
+    <build>
+        <plugins>
+            <!-- Publishes test helpers (TestJwts) as common-*-tests.jar for the services' tests -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>test-jar</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>

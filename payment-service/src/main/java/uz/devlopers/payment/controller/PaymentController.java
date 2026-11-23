@@ -12,16 +12,16 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.payment.dto.CreatePaymentRequest;
 import uz.devlopers.payment.dto.PaymentResponse;
 import uz.devlopers.payment.service.PaymentService;
 
-/** Public API (exposed through the gateway as /api/payments/**). */
+/** Public API (exposed through the gateway as /api/payments/**). The user comes from the access token. */
 @RestController
 @RequestMapping("/api/payments")
-public class PaymentController {
+public class  PaymentController {
 
-    public static final String USER_HEADER = "X-User-Id";
     public static final String IDEMPOTENCY_HEADER = "Idempotency-Key";
 
     private final PaymentService paymentService;
@@ -33,10 +33,10 @@ public class PaymentController {
     /** 201 for a new payment, 200 when the same Idempotency-Key is sent again. */
     @PostMapping
     public ResponseEntity<PaymentResponse> pay(
-            @RequestHeader(USER_HEADER) @NotBlank @Size(max = 64) String userId,
+            CurrentUser user,
             @RequestHeader(IDEMPOTENCY_HEADER) @NotBlank @Size(max = 100) String idempotencyKey,
             @Valid @RequestBody CreatePaymentRequest request) {
-        PaymentService.PayResult result = paymentService.pay(userId, idempotencyKey, request);
+        PaymentService.PayResult result = paymentService.pay(user.id(), idempotencyKey, request);
         if (result.created()) {
             return ResponseEntity.created(URI.create("/api/payments/" + result.payment().id()))
                     .body(result.payment());
@@ -45,8 +45,7 @@ public class PaymentController {
     }
 
     @GetMapping("/{id}")
-    public PaymentResponse get(@PathVariable Long id,
-                               @RequestHeader(USER_HEADER) @NotBlank @Size(max = 64) String userId) {
-        return paymentService.get(id, userId);
+    public PaymentResponse get(@PathVariable Long id, CurrentUser user) {
+        return paymentService.get(id, user.id());
     }
 }

@@ -21,3 +21,10 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Private keys (scripts/generate-jwt-key.sh)
+infra/secrets/
+*.pem
+
+# Local HTTP client secrets
+http-client.private.env.json

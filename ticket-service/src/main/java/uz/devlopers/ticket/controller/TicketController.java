@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.ticket.dto.TicketResponse;
 import uz.devlopers.ticket.dto.TicketValidationResponse;
 import uz.devlopers.ticket.dto.ValidateTicketRequest;
@@ -27,16 +28,16 @@ public class TicketController {
     }
 
     @GetMapping("/{id}")
-    public TicketResponse get(@PathVariable UUID id) {
-        return ticketService.get(id);
+    public TicketResponse get(@PathVariable UUID id, CurrentUser user) {
+        return ticketService.get(id, user);
     }
 
     @GetMapping
-    public TicketResponse getByBooking(@RequestParam @Positive Long bookingId) {
-        return ticketService.getByBooking(bookingId);
+    public TicketResponse getByBooking(@RequestParam @Positive Long bookingId, CurrentUser user) {
+        return ticketService.getByBooking(bookingId, user);
     }
 
-    /** Checks a scanned QR token. Always 200: the answer is in the {@code valid} field. */
+    /** Checks a scanned QR token (ORGANIZER or ADMIN). Always 200: the answer is in the {@code valid} field. */
     @PostMapping("/validate")
     public TicketValidationResponse validate(@Valid @RequestBody ValidateTicketRequest request) {
         return ticketService.validate(request.qrToken());

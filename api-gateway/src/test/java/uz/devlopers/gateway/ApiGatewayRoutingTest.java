@@ -1,76 +1,97 @@
 package uz.devlopers.gateway;
 
+import com.nimbusds.jose.jwk.RSAKey;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
 
 /**
- * A tiny in-process HTTP server plays the role of event-service. Other services point to
- * a closed port, so the gateway's own "service unavailable" error can be checked.
+ * A tiny in-process HTTP server plays event-service, booking-service and the JWKS endpoint of
+ * identity-service; Redis runs in Docker. Other services point to a closed port, so the gateway's own
+ * "service unavailable" error can be checked.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "gateway.rate-limit.auth.replenish-rate=1",
+        "gateway.rate-limit.auth.burst-capacity=3"
+})
 @AutoConfigureWebTestClient
+@Testcontainers
 class ApiGatewayRoutingTest {
 
-    private static HttpServer fakeEventService;
+    @Container
+    @ServiceConnection(name = "redis")
+    static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
+            .withExposedPorts(6379);
+
+    private static HttpServer fakeServices;
 
     @Autowired
     private WebTestClient webTestClient;
 
     @BeforeAll
-    static void startFakeService() throws IOException {
-        fakeEventService = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        fakeEventService.createContext("/api/events", exchange -> {
+    static void startFakeServices() throws IOException {
+        fakeServices = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        fakeServices.createContext("/.well-known/jwks.json", exchange -> send(exchange, 200, TestTokens.jwks()));
+        fakeServices.createContext("/api/events", exchange -> {
             boolean found = exchange.getRequestURI().getPath().equals("/api/events/1");
-            String userHeader = String.valueOf(exchange.getRequestHeaders().getFirst("X-User-Id"));
-            String body = found
-                    ? "{\"id\":1,\"title\":\"Jazz\",\"seenUser\":\"" + userHeader + "\"}"
-                    : "{\"status\":404,\"code\":\"EVENT_NOT_FOUND\"}";
-            exchange.getResponseHeaders().add("Content-Type", found ? "application/json" : "application/problem+json");
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(found ? 200 : 404, bytes.length);
-            try (OutputStream out = exchange.getResponseBody()) {
-                out.write(bytes);
-            }
+            send(exchange, found ? 200 : 404, found
+                    ? "{\"id\":1,\"title\":\"Jazz\"," + seenHeaders(exchange) + "}"
+                    : "{\"status\":404,\"code\":\"EVENT_NOT_FOUND\"}");
         });
-        fakeEventService.start();
+        fakeServices.createContext("/api/bookings", exchange -> send(exchange, 200, "{" + seenHeaders(exchange) + "}"));
+        fakeServices.start();
     }
 
     @AfterAll
-    static void stopFakeService() {
-        fakeEventService.stop(0);
+    static void stopFakeServices() {
+        fakeServices.stop(0);
     }
 
     @DynamicPropertySource
     static void serviceUrls(DynamicPropertyRegistry registry) throws IOException {
-        registry.add("EVENT_SERVICE_URL", () -> "http://localhost:" + fakeEventService.getAddress().getPort());
+        String fake = "http://localhost:" + fakeServices.getAddress().getPort();
+        registry.add("EVENT_SERVICE_URL", () -> fake);
+        registry.add("BOOKING_SERVICE_URL", () -> fake);
+        registry.add("JWT_JWK_SET_URI", () -> fake + "/.well-known/jwks.json");
         String closed = "http://localhost:" + closedPort();
         registry.add("SEAT_SERVICE_URL", () -> closed);
-        registry.add("BOOKING_SERVICE_URL", () -> closed);
         registry.add("PAYMENT_SERVICE_URL", () -> closed);
         registry.add("TICKET_SERVICE_URL", () -> closed);
+        registry.add("IDENTITY_SERVICE_URL", () -> closed);
     }
 
+    // ---- routing and errors ----
+
     @Test
-    void routesEventsAndPassesHeaders() {
-        webTestClient.get().uri("/api/events/1").header("X-User-Id", "u-1").exchange()
+    void publicGetWorksWithoutTokenAndClientUserHeadersAreRemoved() {
+        webTestClient.get().uri("/api/events/1").header("X-User-Id", "forged").header("X-User-Roles", "ADMIN")
+                .exchange()
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.title").isEqualTo("Jazz")
-                .jsonPath("$.seenUser").isEqualTo("u-1");
+                .jsonPath("$.seenUser").isEqualTo("null")
+                .jsonPath("$.seenRoles").isEqualTo("null");
     }
 
     @Test
@@ -93,7 +114,8 @@ class ApiGatewayRoutingTest {
 
     @Test
     void unknownPathGives404ProblemDetail() {
-        webTestClient.get().uri("/api/unknown").exchange()
+        webTestClient.get().uri("/api/unknown").header("Authorization", "Bearer " + TestTokens.user("u-1", "USER"))
+                .exchange()
                 .expectStatus().isNotFound()
                 .expectBody().jsonPath("$.code").isEqualTo("NOT_FOUND");
     }
@@ -103,6 +125,7 @@ class ApiGatewayRoutingTest {
         webTestClient.post().uri("/internal/seats/1/hold").exchange()
                 .expectStatus().isNotFound()
                 .expectBody().jsonPath("$.code").isEqualTo("NOT_FOUND");
+        webTestClient.get().uri("/.well-known/jwks.json").exchange().expectStatus().isNotFound();
     }
 
     @Test
@@ -112,7 +135,92 @@ class ApiGatewayRoutingTest {
                 .expectBody().jsonPath("$.status").isEqualTo("UP");
     }
 
-    private static int closedPort() throws IOException {
+    // ---- authentication ----
+
+    @Test
+    void protectedPathNeedsToken() {
+        webTestClient.get().uri("/api/bookings/1").header("X-User-Id", "victim").exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("UNAUTHORIZED")
+                .jsonPath("$.instance").isEqualTo("/api/bookings/1");
+    }
+
+    @Test
+    void validTokenSetsUserHeadersFromTokenNotFromClient() {
+        webTestClient.get().uri("/api/bookings/1")
+                .header("Authorization", "Bearer " + TestTokens.user("user-42", "USER", "ORGANIZER"))
+                .header("X-User-Id", "victim")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.seenUser").isEqualTo("user-42")
+                .jsonPath("$.seenRoles").isEqualTo("USER,ORGANIZER")
+                .jsonPath("$.seenAuthorization").isEqualTo("present");
+    }
+
+    @Test
+    void badTokensAreRejectedEvenOnOpenPaths() {
+        RSAKey attackerKey = TestTokens.generate("identity-key"); // same kid, different key
+        Date past = Date.from(Instant.now().minusSeconds(3600));
+        String[] badTokens = {
+                "not-a-jwt",
+                TestTokens.sign(attackerKey, claims -> claims),
+                TestTokens.sign(TestTokens.KEY, claims -> claims.issueTime(past).expirationTime(past)),
+                TestTokens.sign(TestTokens.KEY, claims -> claims.expirationTime(null)),
+                TestTokens.sign(TestTokens.KEY, claims -> claims.issuer("someone-else")),
+                TestTokens.sign(TestTokens.KEY, claims -> claims.audience("other-api")),
+        };
+        for (String token : badTokens) {
+            for (String path : new String[] {"/api/bookings/1", "/api/events/1"}) {
+                webTestClient.get().uri(path).header("Authorization", "Bearer " + token).exchange()
+                        .expectStatus().isUnauthorized()
+                        .expectHeader().valueEquals("WWW-Authenticate", "Bearer error=\"invalid_token\"")
+                        .expectBody().jsonPath("$.code").isEqualTo("INVALID_TOKEN");
+            }
+        }
+    }
+
+    // ---- rate limiting (auth bucket: burst 3 in this test) ----
+
+    @Test
+    void authEndpointsAreRateLimitedPerIp() {
+        int limited = 0;
+        for (int i = 0; i < 6; i++) {
+            int status = webTestClient.post().uri("/api/auth/login").exchange()
+                    .returnResult(String.class).getStatus().value();
+            if (status == 429) {
+                limited++;
+            }
+        }
+        org.assertj.core.api.Assertions.assertThat(limited).isGreaterThanOrEqualTo(2);
+        webTestClient.post().uri("/api/auth/login").exchange()
+                .expectStatus().isEqualTo(429)
+                .expectHeader().valueEquals("Retry-After", "1")
+                .expectBody().jsonPath("$.code").isEqualTo("RATE_LIMITED");
+    }
+
+    // ---- helpers ----
+
+    private static String seenHeaders(HttpExchange exchange) {
+        var headers = exchange.getRequestHeaders();
+        return "\"seenUser\":\"" + headers.getFirst("X-User-Id") + "\","
+                + "\"seenRoles\":\"" + headers.getFirst("X-User-Roles") + "\","
+                + "\"seenAuthorization\":\"" + (headers.getFirst("Authorization") != null ? "present" : "absent") + "\"";
+    }
+
+    private static void send(HttpExchange exchange, int status, String body) throws IOException {
+        exchange.getResponseHeaders().add("Content-Type",
+                status == 200 ? "application/json" : "application/problem+json");
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+
+    static int closedPort() throws IOException {
         try (ServerSocket socket = new ServerSocket(0)) {
             return socket.getLocalPort(); // free port: nothing listens there after close
         }

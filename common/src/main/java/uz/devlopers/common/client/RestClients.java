@@ -2,6 +2,7 @@ package uz.devlopers.common.client;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import org.springframework.http.client.ClientHttpRequestInterceptor;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
@@ -11,10 +12,19 @@ public final class RestClients {
     private RestClients() {
     }
 
-    public static RestClient create(String baseUrl, Duration connectTimeout, Duration readTimeout) {
+    /**
+     * @param interceptors for example {@code ServiceTokenInterceptor}, which adds this service's own
+     *                     access token to calls of other services' /internal/** endpoints
+     */
+    public static RestClient create(String baseUrl, Duration connectTimeout, Duration readTimeout,
+                                    ClientHttpRequestInterceptor... interceptors) {
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(readTimeout);
-        return RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+        RestClient.Builder builder = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory);
+        for (ClientHttpRequestInterceptor interceptor : interceptors) {
+            builder.requestInterceptor(interceptor);
+        }
+        return builder.build();
     }
 }

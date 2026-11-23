@@ -4,30 +4,56 @@
 #   ./scripts/e2e-smoke.sh                      # gateway on http://localhost:8080
 #   BASE_URL=http://localhost:8090 ./scripts/e2e-smoke.sh
 #
-# Scenario: event -> seats -> available seats -> booking -> payment -> confirmed booking
-#           -> ticket -> QR validation, plus: idempotent payment replay, cancel,
-#           and 10 users booking the same seat at the same moment (exactly one must win).
+# The administrator is taken from ADMIN_EMAIL / ADMIN_PASSWORD, or from IDENTITY_ADMIN_* in ./.env.
+#
+# Scenario: users register and log in -> admin makes one of them ORGANIZER -> organizer creates
+#           an event and seats -> user books, pays, gets a confirmed booking and a ticket -> organizer
+#           checks the QR code. Plus security checks (401/403, other user's data, forged token,
+#           refresh token rotation), idempotent payment replay, cancel, 10 parallel bookings of one seat
+#           (exactly one must win) and the login rate limit.
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+env_value() { # read KEY from ./.env without executing the file
+  [[ -f .env ]] && grep -E "^$1=" .env | tail -1 | cut -d= -f2- || true
+}
+ADMIN_EMAIL="${ADMIN_EMAIL:-$(env_value IDENTITY_ADMIN_EMAIL)}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(env_value IDENTITY_ADMIN_PASSWORD)}"
+[[ -n "$ADMIN_EMAIL" && -n "$ADMIN_PASSWORD" ]] || { echo "Set ADMIN_EMAIL and ADMIN_PASSWORD"; exit 1; }
+
 pass() { printf '  [OK]   %s\n' "$1"; }
-fail() { printf '  [FAIL] %s\n' "$1"; exit 1; }
+fail() { printf '  [FAIL] %s\n' "$1"; printf '         response: %s\n' "$(cat "$TMP_DIR/body" 2>/dev/null)"; exit 1; }
 expect_eq() { # expected actual message
   if [[ "$1" == "$2" ]]; then pass "$3 ($2)"; else fail "$3: expected '$1', got '$2'"; fi
 }
 
-# request METHOD PATH [BODY] [extra curl args...] -> prints "<status>" and saves body to $TMP_DIR/body
+# request METHOD PATH [BODY] [TOKEN] [extra curl args...] -> prints "<status>" and saves body to $TMP_DIR/body
 request() {
-  local method="$1" path="$2" body="${3:-}"
-  shift 3 || shift $#
+  local method="$1" path="$2" body="${3:-}" token="${4:-}"
+  shift 4 || shift $#
   local args=(-s -o "$TMP_DIR/body" -w '%{http_code}' -X "$method" "$BASE_URL$path" -H 'Content-Type: application/json')
   [[ -n "$body" ]] && args+=(-d "$body")
+  [[ -n "$token" ]] && args+=(-H "Authorization: Bearer $token")
   curl "${args[@]}" "$@"
 }
 body() { cat "$TMP_DIR/body"; }
+
+register() { # email -> user id
+  local status
+  status=$(request POST /api/auth/register "{\"email\":\"$1\",\"password\":\"smoke-password-1\"}")
+  [[ "$status" == 201 ]] || fail "register $1: HTTP $status"
+  body | jq -r .id
+}
+login() { # email password -> saves tokens to $TMP_DIR/tokens, prints the access token
+  local status
+  status=$(request POST /api/auth/login "{\"email\":\"$1\",\"password\":\"$2\"}")
+  [[ "$status" == 200 ]] || fail "login $1: HTTP $status"
+  cp "$TMP_DIR/body" "$TMP_DIR/tokens"
+  body | jq -r .accessToken
+}
 
 # ISO-8601 time 7 days ahead (BSD date on macOS, GNU date on Linux)
 STARTS_AT="$(date -u -v+7d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)"
@@ -35,13 +61,34 @@ RUN_ID="$(date +%s)"
 
 echo "Gateway: $BASE_URL"
 
+echo "0. Users and roles"
+ALICE_EMAIL="alice-$RUN_ID@example.com"
+ALICE_ID=$(register "$ALICE_EMAIL"); pass "alice registered"
+register "bob-$RUN_ID@example.com" >/dev/null; pass "bob registered"
+ORG_ID=$(register "organizer-$RUN_ID@example.com"); pass "organizer registered"
+ALICE=$(login "$ALICE_EMAIL" smoke-password-1); cp "$TMP_DIR/tokens" "$TMP_DIR/alice-tokens"
+BOB=$(login "bob-$RUN_ID@example.com" smoke-password-1)
+ADMIN=$(login "$ADMIN_EMAIL" "$ADMIN_PASSWORD"); pass "admin logged in"
+status=$(request PUT "/api/users/$ORG_ID/roles" '{"roles":["ORGANIZER"]}' "$ALICE")
+expect_eq 403 "$status" "a USER cannot give roles"
+status=$(request PUT "/api/users/$ORG_ID/roles" '{"roles":["ORGANIZER"]}' "$ADMIN")
+expect_eq 200 "$status" "admin made the organizer"
+ORGANIZER=$(login "organizer-$RUN_ID@example.com" smoke-password-1)
+status=$(request GET /api/users/me "" "$ALICE")
+expect_eq "$ALICE_ID" "$(body | jq -r .id)" "/api/users/me"
+
 echo "1. Create event"
-status=$(request POST /api/events "{\"title\":\"Smoke Test Concert $RUN_ID\",\"description\":\"e2e\",\"venue\":\"Tashkent\",\"startsAt\":\"$STARTS_AT\",\"status\":\"PUBLISHED\"}")
-expect_eq 201 "$status" "event created"
+event_body="{\"title\":\"Smoke Test Concert $RUN_ID\",\"description\":\"e2e\",\"venue\":\"Tashkent\",\"startsAt\":\"$STARTS_AT\",\"status\":\"PUBLISHED\"}"
+status=$(request POST /api/events "$event_body")
+expect_eq 401 "$status" "without a token"
+status=$(request POST /api/events "$event_body" "$ALICE")
+expect_eq 403 "$status" "a USER cannot create events"
+status=$(request POST /api/events "$event_body" "$ORGANIZER")
+expect_eq 201 "$status" "event created by the organizer"
 EVENT_ID=$(body | jq -r .id)
 
 echo "2. Add 3 seats (150 000 UZS = 15000000 tiyin)"
-status=$(request POST /api/seats "{\"eventId\":$EVENT_ID,\"seats\":[{\"rowLabel\":\"A\",\"seatNumber\":1,\"priceMinor\":15000000},{\"rowLabel\":\"A\",\"seatNumber\":2,\"priceMinor\":15000000},{\"rowLabel\":\"A\",\"seatNumber\":3,\"priceMinor\":15000000}]}")
+status=$(request POST /api/seats "{\"eventId\":$EVENT_ID,\"seats\":[{\"rowLabel\":\"A\",\"seatNumber\":1,\"priceMinor\":15000000},{\"rowLabel\":\"A\",\"seatNumber\":2,\"priceMinor\":15000000},{\"rowLabel\":\"A\",\"seatNumber\":3,\"priceMinor\":15000000}]}" "$ORGANIZER")
 expect_eq 201 "$status" "seats created"
 SEAT_1=$(body | jq -r '.[0].id'); SEAT_2=$(body | jq -r '.[1].id'); SEAT_3=$(body | jq -r '.[2].id')
 
@@ -50,8 +97,10 @@ status=$(request GET "/api/seats?eventId=$EVENT_ID&availableOnly=true")
 expect_eq 200 "$status" "available seats listed"
 expect_eq 3 "$(body | jq length)" "available seat count"
 
-echo "4. Book seat A-1 as user alice"
-status=$(request POST /api/bookings "{\"seatId\":$SEAT_1}" -H 'X-User-Id: alice')
+echo "4. Book seat A-1 as alice"
+status=$(request POST /api/bookings "{\"seatId\":$SEAT_1}")
+expect_eq 401 "$status" "booking without a token"
+status=$(request POST /api/bookings "{\"seatId\":$SEAT_1}" "$ALICE")
 expect_eq 201 "$status" "booking created"
 BOOKING_ID=$(body | jq -r .id)
 expect_eq PENDING "$(body | jq -r .status)" "booking status"
@@ -59,46 +108,57 @@ expect_eq 15000000 "$(body | jq -r .amountMinor)" "booking amount"
 
 echo "5. Pay (mock provider)"
 PAY_KEY="smoke-$RUN_ID"
-status=$(request POST /api/payments "{\"bookingId\":$BOOKING_ID,\"cardToken\":\"tok_success\"}" -H 'X-User-Id: alice' -H "Idempotency-Key: $PAY_KEY")
+status=$(request POST /api/payments "{\"bookingId\":$BOOKING_ID,\"cardToken\":\"tok_success\"}" "$BOB" -H "Idempotency-Key: bob-$PAY_KEY")
+expect_eq 404 "$status" "bob cannot pay for alice's booking"
+status=$(request POST /api/payments "{\"bookingId\":$BOOKING_ID,\"cardToken\":\"tok_success\"}" "$ALICE" -H "Idempotency-Key: $PAY_KEY")
 expect_eq 201 "$status" "payment created"
 PAYMENT_ID=$(body | jq -r .id)
 expect_eq SUCCESS "$(body | jq -r .status)" "payment status"
 expect_eq true "$(body | jq -r .bookingConfirmed)" "booking confirmed by payment"
 
 echo "   Same Idempotency-Key again -> same payment, no second charge"
-status=$(request POST /api/payments "{\"bookingId\":$BOOKING_ID,\"cardToken\":\"tok_success\"}" -H 'X-User-Id: alice' -H "Idempotency-Key: $PAY_KEY")
+status=$(request POST /api/payments "{\"bookingId\":$BOOKING_ID,\"cardToken\":\"tok_success\"}" "$ALICE" -H "Idempotency-Key: $PAY_KEY")
 expect_eq 200 "$status" "idempotent replay"
 expect_eq "$PAYMENT_ID" "$(body | jq -r .id)" "same payment id"
 
 echo "6. Booking is CONFIRMED"
-status=$(request GET "/api/bookings/$BOOKING_ID" "" -H 'X-User-Id: alice')
+status=$(request GET "/api/bookings/$BOOKING_ID" "" "$BOB" -H "X-User-Id: $ALICE_ID")
+expect_eq 404 "$status" "bob cannot read alice's booking, even with a forged X-User-Id"
+status=$(request GET "/api/bookings/$BOOKING_ID" "" "$ALICE")
 expect_eq 200 "$status" "booking read"
 expect_eq CONFIRMED "$(body | jq -r .status)" "booking status"
 TICKET_ID=$(body | jq -r .ticketId)
 
 echo "7-8. Ticket was issued and can be read"
-status=$(request GET "/api/tickets/$TICKET_ID")
+status=$(request GET "/api/tickets/$TICKET_ID" "" "$BOB")
+expect_eq 404 "$status" "bob cannot read alice's ticket"
+status=$(request GET "/api/tickets/$TICKET_ID" "" "$ALICE")
 expect_eq 200 "$status" "ticket read"
 expect_eq VALID "$(body | jq -r .status)" "ticket status"
 QR_TOKEN=$(body | jq -r .qrToken)
-status=$(request POST /api/tickets/validate "{\"qrToken\":\"$QR_TOKEN\"}")
+status=$(request POST /api/tickets/validate "{\"qrToken\":\"$QR_TOKEN\"}" "$ALICE")
+expect_eq 403 "$status" "a USER cannot check tickets"
+status=$(request POST /api/tickets/validate "{\"qrToken\":\"$QR_TOKEN\"}" "$ORGANIZER")
 expect_eq true "$(body | jq -r .valid)" "QR token is valid"
 status=$(request GET "/api/seats/$SEAT_1")
 expect_eq SOLD "$(body | jq -r .status)" "seat A-1 status"
 
 echo "9. Cancel: book A-3 as bob and cancel"
-status=$(request POST /api/bookings "{\"seatId\":$SEAT_3}" -H 'X-User-Id: bob')
+status=$(request POST /api/bookings "{\"seatId\":$SEAT_3}" "$BOB")
 expect_eq 201 "$status" "booking created"
 CANCEL_ID=$(body | jq -r .id)
-status=$(request POST "/api/bookings/$CANCEL_ID/cancel" "" -H 'X-User-Id: bob')
+status=$(request POST "/api/bookings/$CANCEL_ID/cancel" "" "$ALICE")
+expect_eq 404 "$status" "alice cannot cancel bob's booking"
+status=$(request POST "/api/bookings/$CANCEL_ID/cancel" "" "$BOB")
 expect_eq CANCELLED "$(body | jq -r .status)" "booking cancelled"
 status=$(request GET "/api/seats/$SEAT_3/availability")
 expect_eq true "$(body | jq -r .available)" "seat A-3 available again"
 
-echo "10. 10 users book seat A-2 at the same moment"
+echo "10. 10 parallel bookings of seat A-2 (alice and bob, 5 each)"
 for i in $(seq 1 10); do
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST "$BASE_URL/api/bookings" \
-    -H 'Content-Type: application/json' -H "X-User-Id: racer-$i" -d "{\"seatId\":$SEAT_2}" >> "$TMP_DIR/race" &
+  token=$([[ $((i % 2)) == 0 ]] && echo "$ALICE" || echo "$BOB")
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST "$BASE_URL/api/bookings" -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer $token" -d "{\"seatId\":$SEAT_2}" >> "$TMP_DIR/race" &
 done
 wait
 expect_eq 1 "$(grep -c '^201$' "$TMP_DIR/race" || true)" "successful bookings"
@@ -108,8 +168,34 @@ echo "11. Errors use one JSON format"
 status=$(request GET /api/events/999999999)
 expect_eq 404 "$status" "unknown event"
 expect_eq EVENT_NOT_FOUND "$(body | jq -r .code)" "error code"
-status=$(request POST /internal/seats/1/hold "{}")
+status=$(request POST /internal/seats/1/hold "{}" "$ADMIN")
 expect_eq 404 "$status" "internal API is not exposed by the gateway"
+
+echo "12. Token checks"
+FORGED="$(printf '%s' "$ALICE" | cut -d. -f1-2).c2lnbmF0dXJl"
+status=$(request GET "/api/bookings/$BOOKING_ID" "" "$FORGED")
+expect_eq 401 "$status" "token with a forged signature"
+expect_eq INVALID_TOKEN "$(body | jq -r .code)" "error code"
+OLD_REFRESH=$(jq -r .refreshToken "$TMP_DIR/alice-tokens")
+status=$(request POST /api/auth/refresh "{\"refreshToken\":\"$OLD_REFRESH\"}")
+expect_eq 200 "$status" "refresh gives new tokens"
+NEW_REFRESH=$(body | jq -r .refreshToken)
+status=$(request GET "/api/bookings/$BOOKING_ID" "" "$(body | jq -r .accessToken)")
+expect_eq 200 "$status" "new access token works"
+status=$(request POST /api/auth/refresh "{\"refreshToken\":\"$OLD_REFRESH\"}")
+expect_eq 401 "$status" "old refresh token used again (theft)"
+status=$(request POST /api/auth/refresh "{\"refreshToken\":\"$NEW_REFRESH\"}")
+expect_eq 401 "$status" "after theft the whole token family is revoked"
+
+echo "13. Login rate limit (per IP)"
+for i in $(seq 1 40); do
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST "$BASE_URL/api/auth/login" -H 'Content-Type: application/json' \
+    -d '{"email":"nobody@example.com","password":"wrong-password"}' >> "$TMP_DIR/limit"
+done
+limited=$(grep -c '^429$' "$TMP_DIR/limit" || true)
+if (( limited > 0 )); then pass "too many logins are rejected with 429 ($limited of 40)"; else fail "no 429 after 40 logins"; fi
+echo "   waiting 10 s so the login limit refills for the next run"
+sleep 10
 
 echo
 echo "All checks passed. event=$EVENT_ID booking=$BOOKING_ID payment=$PAYMENT_ID ticket=$TICKET_ID"

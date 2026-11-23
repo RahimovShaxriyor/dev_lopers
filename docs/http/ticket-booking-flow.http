@@ -1,6 +1,43 @@
-### 1. Create event
+### 0a. Log in as the administrator (IDENTITY_ADMIN_EMAIL / IDENTITY_ADMIN_PASSWORD from .env)
+POST {{gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "{{adminEmail}}", "password": "{{adminPassword}}" }
+
+> {% client.global.set("adminToken", response.body.accessToken); %}
+
+### 0b. Register a user (role USER)
+POST {{gateway}}/api/auth/register
+Content-Type: application/json
+
+{ "email": "alice-{{$timestamp}}@example.com", "password": "alice-password" }
+
+> {% client.global.set("aliceEmail", response.body.email); %}
+
+### 0c. Log in as the user
+POST {{gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "{{aliceEmail}}", "password": "alice-password" }
+
+> {% client.global.set("aliceToken", response.body.accessToken); client.global.set("aliceRefresh", response.body.refreshToken); %}
+
+### Own profile
+GET {{gateway}}/api/users/me
+Authorization: Bearer {{aliceToken}}
+
+### New tokens (the old refresh token stops working)
+POST {{gateway}}/api/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{aliceRefresh}}" }
+
+> {% client.global.set("aliceToken", response.body.accessToken); client.global.set("aliceRefresh", response.body.refreshToken); %}
+
+### 1. Create event (ORGANIZER or ADMIN)
 POST {{gateway}}/api/events
 Content-Type: application/json
+Authorization: Bearer {{adminToken}}
 
 {
   "title": "Jazz Night",
@@ -21,6 +58,7 @@ GET {{gateway}}/api/events/{{eventId}}
 ### Update event (full update)
 PUT {{gateway}}/api/events/{{eventId}}
 Content-Type: application/json
+Authorization: Bearer {{adminToken}}
 
 {
   "title": "Jazz Night (extended)",
@@ -33,6 +71,7 @@ Content-Type: application/json
 ### 2. Add seats (price in tiyin: 15000000 = 150 000 UZS)
 POST {{gateway}}/api/seats
 Content-Type: application/json
+Authorization: Bearer {{adminToken}}
 
 {
   "eventId": {{eventId}},
@@ -54,23 +93,23 @@ GET {{gateway}}/api/seats/{{seatId}}/availability
 ### 4. Book the seat
 POST {{gateway}}/api/bookings
 Content-Type: application/json
-X-User-Id: alice
+Authorization: Bearer {{aliceToken}}
 
 { "seatId": {{seatId}} }
 
 > {% client.global.set("bookingId", response.body.id); %}
 
-### Same seat by another user -> 409 SEAT_NOT_AVAILABLE
+### Same seat again -> 409 SEAT_NOT_AVAILABLE
 POST {{gateway}}/api/bookings
 Content-Type: application/json
-X-User-Id: bob
+Authorization: Bearer {{adminToken}}
 
 { "seatId": {{seatId}} }
 
 ### 5-6. Pay (mock provider). Re-sending with the same Idempotency-Key returns the same payment.
 POST {{gateway}}/api/payments
 Content-Type: application/json
-X-User-Id: alice
+Authorization: Bearer {{aliceToken}}
 Idempotency-Key: {{$uuid}}
 
 { "bookingId": {{bookingId}}, "cardToken": "tok_success" }
@@ -79,24 +118,33 @@ Idempotency-Key: {{$uuid}}
 
 ### Payment status
 GET {{gateway}}/api/payments/{{paymentId}}
-X-User-Id: alice
+Authorization: Bearer {{aliceToken}}
 
 ### 7. Booking is CONFIRMED and has ticketId
 GET {{gateway}}/api/bookings/{{bookingId}}
-X-User-Id: alice
+Authorization: Bearer {{aliceToken}}
 
 > {% client.global.set("ticketId", response.body.ticketId); %}
 
-### 8. Get ticket
+### 8. Get ticket (owner or ADMIN)
 GET {{gateway}}/api/tickets/{{ticketId}}
+Authorization: Bearer {{aliceToken}}
 
 > {% client.global.set("qrToken", response.body.qrToken); %}
 
 ### Ticket by booking
 GET {{gateway}}/api/tickets?bookingId={{bookingId}}
+Authorization: Bearer {{aliceToken}}
 
-### Validate QR token
+### Validate QR token (ORGANIZER or ADMIN)
 POST {{gateway}}/api/tickets/validate
 Content-Type: application/json
+Authorization: Bearer {{adminToken}}
 
 { "qrToken": "{{qrToken}}" }
+
+### Log out (revokes the refresh token)
+POST {{gateway}}/api/auth/logout
+Content-Type: application/json
+
+{ "refreshToken": "{{aliceRefresh}}" }

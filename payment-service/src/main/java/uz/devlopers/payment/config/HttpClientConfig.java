@@ -6,15 +6,17 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
 import uz.devlopers.common.client.RestClients;
+import uz.devlopers.common.security.ServiceTokenInterceptor;
 
 @Configuration
 public class HttpClientConfig {
 
-    /** Confirming a booking calls seat-service and ticket-service, so the read timeout is longer. */
+    /** Calls /internal/** of booking-service with this service's own token. Confirming a booking calls seat-service and ticket-service, so the read timeout is longer. */
     @Bean
     public RestClient bookingServiceRestClient(@Value("${clients.booking-service.url}") String baseUrl,
                                                @Value("${clients.connect-timeout:PT2S}") Duration connectTimeout,
-                                               @Value("${clients.read-timeout:PT15S}") Duration readTimeout) {
-        return RestClients.create(baseUrl, connectTimeout, readTimeout);
+                                               @Value("${clients.read-timeout:PT15S}") Duration readTimeout,
+                                               ServiceTokenInterceptor serviceToken) {
+        return RestClients.create(baseUrl, connectTimeout, readTimeout, serviceToken);
     }
 }

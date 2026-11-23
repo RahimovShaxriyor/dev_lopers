@@ -1,0 +1,50 @@
+server:
+  port: ${SERVER_PORT:8086}
+
+spring:
+  application:
+    name: identity-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/identity_db}
+    username: ${DB_USERNAME:identity_user}
+    password: ${DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    locations: classpath:db/migration
+
+security:
+  jwt:
+    # Must be the same in all services (they check "iss" and "aud" of every token)
+    issuer: ${JWT_ISSUER:ticket-booking-identity}
+    audience: ${JWT_AUDIENCE:ticket-booking-api}
+
+identity:
+  access-token-ttl: PT15M
+  refresh-token-ttl: P30D
+  service-token-ttl: PT5M
+  # PKCS#8 PEM file (scripts/generate-jwt-key.sh). Empty = temporary key, development only.
+  private-key-file: ${JWT_PRIVATE_KEY_FILE:}
+  admin:
+    email: ${IDENTITY_ADMIN_EMAIL:}
+    password: ${IDENTITY_ADMIN_PASSWORD:}
+  # Services that may call /internal/** of other services. Empty secret = the client is disabled.
+  service-clients:
+    booking-service: ${BOOKING_SERVICE_CLIENT_SECRET:}
+    payment-service: ${PAYMENT_SERVICE_CLIENT_SECRET:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true

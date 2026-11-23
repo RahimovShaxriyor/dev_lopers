@@ -10,6 +10,8 @@ flowchart LR
     gw --> bk[booking-service :8083]
     gw --> pm[payment-service :8084]
     gw --> tk[ticket-service :8085]
+    gw --> id[identity-service :8086]
+    gw --- rd[(Redis: rate limit)]
 
     st -.->|GET /api/events/id| ev
     bk -.->|/internal/seats/** hold, sell, release| st
@@ -21,11 +23,15 @@ flowchart LR
     bk --- bkdb[(booking_db)]
     pm --- pmdb[(payment_db)]
     tk --- tkdb[(ticket_db)]
+    id --- iddb[(identity_db)]
 ```
 
 - Сплошные стрелки — внешний API через gateway. Пунктир — синхронные вызовы сервис→сервис (REST, `RestClient`).
 - Пути `/internal/**` gateway **не маршрутизирует**: снаружи нельзя заблокировать/продать место или выпустить билет.
-- Один контейнер PostgreSQL, но 5 отдельных баз и 5 отдельных пользователей. `CONNECT` к базе отозван у `PUBLIC`,
+  Кроме того, `/internal/**` принимает только сервисный токен (роль `SERVICE`).
+- Каждый запрос `/api/**` (кроме входа и чтения мероприятий/мест) несёт JWT. Его проверяют и gateway, и сервис
+  (подпись RS256 по JWKS identity-service, `exp`, `iss`, `aud`). Подробнее: [security.md](security.md).
+- Один контейнер PostgreSQL, но 6 отдельных баз и 6 отдельных пользователей. `CONNECT` к базе отозван у `PUBLIC`,
   поэтому сервис физически не может прочитать чужую базу (проверено: `event_user` → `seat_db` = `permission denied`).
 - Без Kafka/Eureka/Kubernetes на первом этапе (адреса сервисов — переменные окружения).
 
@@ -35,7 +41,7 @@ flowchart LR
 |---|---|---|
 | D1 | `booking-service` — оркестратор: оплата → подтверждение брони → продажа места → выпуск билета, синхронный REST | Простой и отлаживаемый поток для первого этапа |
 | D2 | Защита от двойного бронирования: атомарный условный `UPDATE ... WHERE status='AVAILABLE'` + `@Version` + ограничения БД | Проверка и изменение в одном SQL-операторе, без долгих блокировок |
-| D3 | Аутентификации пока нет, пользователь передаётся заголовком `X-User-Id` | JWT — следующий этап |
+| D3 | ~~Пользователь в заголовке `X-User-Id`~~ → с этапа 2: JWT RS256 от identity-service, пользователь = `sub` токена | ADR 0006–0008 |
 | D4 | Ошибки: стабильный `code` + английский `detail` (Problem Details, RFC 9457) | Клиент опирается на `code`; переводы — позже |
 | D5 | Spring Boot 4.1.3 + Spring Cloud 2025.1.5 | Официальная совместимость 2025.1.x: Boot `>=4.0.0 <4.2.0-M1` (start.spring.io) |
 | D6 | Деньги — `long` в тийинах, время — UTC `timestamptz` | Нет ошибок округления и часовых поясов |

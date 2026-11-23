@@ -34,6 +34,13 @@ seat:
   # so a payment that started right before the deadline can still finish. Keep equal to booking.expiry.grace.
   hold-grace: PT30S
 
+security:
+  jwt:
+    # Public keys of identity-service; issuer and audience must match identity-service
+    jwk-set-uri: ${JWT_JWK_SET_URI:http://localhost:8086/.well-known/jwks.json}
+    issuer: ${JWT_ISSUER:ticket-booking-identity}
+    audience: ${JWT_AUDIENCE:ticket-booking-api}
+
 management:
   endpoints:
     web:

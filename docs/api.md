@@ -7,7 +7,9 @@
 
 - JSON, UTF-8. Время — ISO-8601. В ответах всегда UTC (`2026-12-22T12:00:00Z`), на вход можно со смещением (`+05:00`).
 - Деньги — целые числа в минимальных единицах: `priceMinor`/`amountMinor` в тийинах (`15000000` = 150 000 сум).
-- Пользователь — заголовок `X-User-Id` (временно, до появления JWT).
+- Аутентификация — заголовок `Authorization: Bearer <accessToken>` (см. «Auth» ниже). Без токена открыты
+  только `/api/auth/**` и чтение мероприятий и мест. Подробнее: [security.md](security.md).
+- Заголовок `X-User-Id` от клиента игнорируется: пользователь всегда берётся из токена.
 - Примеры ответов ниже получены с работающей системы.
 
 ## Формат ошибок
@@ -32,6 +34,10 @@
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | Неверные поля (`errors` — по полям) |
 | 400 | `BAD_REQUEST` | Некорректный JSON, нет обязательного заголовка, неверный тип параметра |
+| 401 | `UNAUTHORIZED` | Нет токена |
+| 401 | `INVALID_TOKEN` | Токен поддельный, просрочен или выдан не для этой системы — обновите (`/api/auth/refresh`) или войдите заново |
+| 403 | `FORBIDDEN` | Токен верный, но не хватает роли |
+| 429 | `RATE_LIMITED` | Слишком много запросов (заголовок `Retry-After`) |
 | 404 | `NOT_FOUND` | Нет такого пути (gateway или сервис) |
 | 404 | `EVENT_NOT_FOUND`, `SEAT_NOT_FOUND`, `BOOKING_NOT_FOUND`, `PAYMENT_NOT_FOUND`, `TICKET_NOT_FOUND` | Нет ресурса (чужие бронь/платёж тоже дают 404) |
 | 409 | см. по сервисам | Нарушено бизнес-правило / конкурентный конфликт |
@@ -42,14 +48,41 @@
 | 504 | `GATEWAY_TIMEOUT` | Сервис не ответил вовремя |
 | 500 | `INTERNAL_ERROR` | Непредвиденная ошибка |
 
+## Auth и пользователи — `/api/auth`, `/api/users` (identity-service)
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| POST | `/api/auth/register` `{"email","password"}` | 201, пользователь с ролью `USER` / 409 `EMAIL_ALREADY_REGISTERED` / 400 `PASSWORD_TOO_LONG` |
+| POST | `/api/auth/login` `{"email","password"}` | 200, токены / 401 `INVALID_CREDENTIALS` |
+| POST | `/api/auth/refresh` `{"refreshToken"}` | 200, новая пара токенов / 401 `INVALID_REFRESH_TOKEN` |
+| POST | `/api/auth/logout` `{"refreshToken"}` | 204 (всегда) |
+| GET | `/api/users/me` | 200, свой профиль |
+| PUT | `/api/users/{id}/roles` `{"roles":["ORGANIZER"]}` | 200 (только `ADMIN`; `USER` сохраняется всегда) / 409 `CANNOT_REMOVE_OWN_ADMIN` / 404 `USER_NOT_FOUND` |
+
+Пароль: 8–72 символа и не больше 72 байт в UTF-8. E-mail не зависит от регистра.
+
+Токены:
+
+```json
+{"accessToken":"eyJraWQiOi...","tokenType":"Bearer","expiresIn":900,"refreshToken":"Qm9...","refreshExpiresIn":2592000}
+```
+
+- `expiresIn` и `refreshExpiresIn` указаны в секундах.
+- Refresh token одноразовый: после `/refresh` используйте новый. Повторная отправка старого токена отзывает
+  все токены этой сессии, и пользователю нужно войти заново.
+- Новые роли появляются в токене после refresh или повторного входа.
+
+Пользователь: `{"id":"0d7d9f24-...","email":"alice@example.com","roles":["USER"],"createdAt":"..."}` — `id` равен
+`userId` в бронях, платежах и билетах.
+
 ## Events — `/api/events`
 
 | Метод | Путь | Ответ |
 |---|---|---|
-| POST | `/api/events` | 201 + `Location` |
+| POST | `/api/events` | 201 + `Location` (роль `ORGANIZER` или `ADMIN`) |
 | GET | `/api/events?status=PUBLISHED&page=0&size=20` | 200, страница (size ≤ 100), сортировка по `startsAt` |
 | GET | `/api/events/{id}` | 200 / 404 |
-| PUT | `/api/events/{id}` | 200 (полное обновление) / 409 `EVENT_STATUS_FINAL` |
+| PUT | `/api/events/{id}` | 200 (полное обновление, `ORGANIZER`/`ADMIN`) / 409 `EVENT_STATUS_FINAL` |
 
 Создание (`status` необязателен, по умолчанию `DRAFT`; `startsAt` должен быть в будущем):
 
@@ -71,7 +104,7 @@
 
 | Метод | Путь | Ответ |
 |---|---|---|
-| POST | `/api/seats` | 201, список созданных мест / 409 `SEAT_ALREADY_EXISTS`, `EVENT_NOT_OPEN` / 400 `DUPLICATE_SEAT_IN_REQUEST` |
+| POST | `/api/seats` | 201, список созданных мест (`ORGANIZER`/`ADMIN`) / 409 `SEAT_ALREADY_EXISTS`, `EVENT_NOT_OPEN` / 400 `DUPLICATE_SEAT_IN_REQUEST` |
 | GET | `/api/seats?eventId=1&availableOnly=true` | 200, список мест мероприятия |
 | GET | `/api/seats/{id}` | 200 / 404 |
 | GET | `/api/seats/{id}/availability` | 200 |
@@ -88,7 +121,7 @@
 
 `status` — эффективный: просроченный hold показывается как `AVAILABLE`.
 
-## Bookings — `/api/bookings` (заголовок `X-User-Id` обязателен)
+## Bookings — `/api/bookings` (нужен токен; доступны только свои брони)
 
 | Метод | Путь | Ответ |
 |---|---|---|
@@ -97,13 +130,13 @@
 | POST | `/api/bookings/{id}/cancel` | 200 `CANCELLED` (повтор безопасен) / 409 `BOOKING_NOT_CANCELLABLE` |
 
 ```json
-{"id":1,"userId":"alice","eventId":4,"seatId":21,"amountMinor":15000000,"currency":"UZS","status":"CONFIRMED","expiresAt":"2026-11-22T12:42:29.046724Z","paymentId":1,"ticketId":"57394ca9-564f-4a4d-9db8-a55f99aca0c6","createdAt":"2026-11-22T12:32:29.046724Z","updatedAt":"2026-11-22T12:32:30.066521Z"}
+{"id":1,"userId":"0d7d9f24-3fe7-43e3-9fd6-f484aa55543a","eventId":4,"seatId":21,"amountMinor":15000000,"currency":"UZS","status":"CONFIRMED","expiresAt":"2026-11-22T12:42:29.046724Z","paymentId":1,"ticketId":"57394ca9-564f-4a4d-9db8-a55f99aca0c6","createdAt":"2026-11-22T12:32:29.046724Z","updatedAt":"2026-11-22T12:32:30.066521Z"}
 ```
 
 Неоплаченная бронь держит место `BOOKING_HOLD_DURATION` (по умолчанию 10 минут), затем становится `EXPIRED`.
 Отменить можно только `PENDING`-бронь, по которой ещё не началась оплата.
 
-## Payments — `/api/payments` (заголовки `X-User-Id` и `Idempotency-Key` обязательны)
+## Payments — `/api/payments` (нужен токен; заголовок `Idempotency-Key` обязателен)
 
 | Метод | Путь | Ответ |
 |---|---|---|
@@ -120,16 +153,16 @@
 
 `status`: `PENDING`, `SUCCESS`, `FAILED`, `REFUNDED` (если бронь уже нельзя подтвердить — `failureReason` содержит причину).
 
-## Tickets — `/api/tickets`
+## Tickets — `/api/tickets` (нужен токен)
 
 | Метод | Путь | Ответ |
 |---|---|---|
-| GET | `/api/tickets/{ticketId}` | 200 / 404 |
-| GET | `/api/tickets?bookingId=1` | 200 / 404 |
-| POST | `/api/tickets/validate` `{"qrToken":"..."}` | всегда 200, результат в `valid` |
+| GET | `/api/tickets/{ticketId}` | 200 (владелец или `ADMIN`) / 404 |
+| GET | `/api/tickets?bookingId=1` | 200 (владелец или `ADMIN`) / 404 |
+| POST | `/api/tickets/validate` `{"qrToken":"..."}` | `ORGANIZER`/`ADMIN`; всегда 200, результат в `valid` |
 
 ```json
-{"id":"57394ca9-564f-4a4d-9db8-a55f99aca0c6","bookingId":1,"userId":"alice","eventId":4,"seatId":21,"qrToken":"gbTYbvmcgNTxAo67NbLTsuZZnPbb5szza0FxwGfNjh8","status":"VALID","issuedAt":"2026-11-22T12:32:30.013135Z"}
+{"id":"57394ca9-564f-4a4d-9db8-a55f99aca0c6","bookingId":1,"userId":"0d7d9f24-3fe7-43e3-9fd6-f484aa55543a","eventId":4,"seatId":21,"qrToken":"gbTYbvmcgNTxAo67NbLTsuZZnPbb5szza0FxwGfNjh8","status":"VALID","issuedAt":"2026-11-22T12:32:30.013135Z"}
 ```
 
 Проверка: `{"valid":true,"reason":null,"ticketId":"...","status":"VALID","eventId":4,"seatId":21}`;
@@ -143,8 +176,13 @@
 
 ## Внутренний API (не доступен через gateway)
 
+Все вызовы `/internal/**` требуют сервисный токен (роль `SERVICE`), который сервис получает в identity-service
+по своему `clientId`/`clientSecret`.
+
 | Сервис | Метод и путь | Кто вызывает |
 |---|---|---|
+| identity | `POST /internal/auth/token` `{clientId, clientSecret}` → `{accessToken, expiresIn}` | booking, payment |
+| identity | `GET /.well-known/jwks.json` — публичные ключи | gateway, все сервисы |
 | seat | `POST /internal/seats/{id}/hold` `{holdToken, heldUntil}` | booking |
 | seat | `POST /internal/seats/{id}/sell` `{holdToken}` | booking |
 | seat | `POST /internal/seats/{id}/release` `{holdToken}` → 204 | booking |

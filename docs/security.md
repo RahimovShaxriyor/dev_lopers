@@ -1,0 +1,69 @@
+# Безопасность
+
+Решения: [ADR 0006](decisions/0006-identity-service-jwt.md), [0007](decisions/0007-rate-limiting-redis.md),
+[0008](decisions/0008-security-implementation.md).
+
+## Как это работает
+
+```mermaid
+sequenceDiagram
+    participant C as Клиент
+    participant G as api-gateway
+    participant I as identity-service
+    participant B as booking-service
+    participant S as seat-service
+    C->>G: POST /api/auth/login {email, password}
+    G->>I: (rate limit по IP)
+    I-->>C: accessToken (JWT, 15 мин) + refreshToken (30 дней)
+    C->>G: POST /api/bookings, Authorization: Bearer <accessToken>
+    G->>G: подпись RS256 (JWKS), exp, iss, aud; X-User-* из токена
+    G->>B: запрос + тот же токен
+    B->>B: снова проверяет токен, userId = sub
+    B->>S: /internal/seats/** + сервисный токен (роль SERVICE)
+    S->>S: проверяет токен, нужна роль SERVICE
+```
+
+- **Пароли:** BCrypt, от 8 символов, не больше 72 байт (ограничение BCrypt). На неизвестный e-mail и на неверный
+  пароль — одинаковый ответ `401 INVALID_CREDENTIALS` и одинаковое время ответа.
+- **Access token (JWT RS256):** `iss`, `aud`, `sub` (id пользователя, UUID), `iat`, `exp`, `jti`, `roles`.
+  Персональных данных (e-mail) в токене нет. Токен без `exp`, с чужим `iss`/`aud`, просроченный (допуск 60 с)
+  или с неверной подписью отклоняется: `401 INVALID_TOKEN`.
+- **Refresh token:** ротация при каждом использовании. Повторное использование старого токена отзывает все
+  токены этой сессии (семьи). `POST /api/auth/logout` отзывает семью.
+- **Роли:** `USER` (все), `ORGANIZER` (мероприятия, места, проверка билетов), `ADMIN` (всё + назначение ролей),
+  `SERVICE` (только сервисы, только `/internal/**`).
+- **Защита в глубину:** токен проверяют и gateway, и каждый сервис. Даже прямой запрос на порт сервиса без токена
+  получает 401, а `/internal/**` без сервисного токена — 401/403.
+- **Rate limiting:** Redis, token bucket. `/api/auth/**` — по IP, остальное — по пользователю. Превышение —
+  `429 RATE_LIMITED` + `Retry-After: 1`. При недоступном Redis запросы проходят (fail-open) с задержкой до 0,5 с.
+
+## Секреты
+
+| Секрет | Где задаётся | Примечание |
+|---|---|---|
+| Пароли БД (`*_DB_PASSWORD`) | `.env` | у каждого сервиса свой пользователь БД |
+| `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET` | `.env` | длинные случайные строки (`openssl rand -hex 32`) |
+| `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD` | `.env` | создаёт первого администратора; пароль после входа лучше сменить вручную в БД (API смены пароля — этап 4) |
+| Ключ подписи JWT | файл `JWT_PRIVATE_KEY_FILE` | `./scripts/generate-jwt-key.sh`; `infra/secrets/` и `*.pem` в `.gitignore` |
+
+`.env` никогда не коммитится. В `.env.example` — только заглушки `change-me`.
+
+## Production-чеклист
+
+- [ ] Задан постоянный ключ (`JWT_PRIVATE_KEY_FILE`), файл смонтирован только в identity-service.
+- [ ] Все `change-me` заменены, секреты сервисов — случайные строки длиной от 32 символов.
+- [ ] Порты сервисов (8081–8086) и PostgreSQL не доступны из внешней сети, наружу — только gateway (за HTTPS).
+- [ ] За балансировщиком: лимит по IP настроен на `X-Forwarded-For` доверенного прокси.
+- [ ] Redis доступен gateway; мониторинг ошибок `Error calling rate limiter lua` (означает работу без лимита).
+
+## Как проверено
+
+- Тесты: `IdentityIntegrationTest` (регистрация, вход, ротация и кража refresh, logout, роли, сервисный токен, JWKS,
+  поддельная подпись, просроченный токен, чужие `iss`/`aud`), `RefreshTokenConcurrencyIntegrationTest`
+  (20 параллельных refresh одного токена → 1 успех), `ApiGatewayRoutingTest` (401, `X-User-*` из токена,
+  6 видов плохих токенов, 429), `RateLimitFailOpenTest`, тесты 401/403/«чужое = 404» в каждом сервисе,
+  `ServiceTokenInterceptorTest`.
+- `scripts/e2e-smoke.sh` на запущенной системе: роли, 401/403, чужие бронь/платёж/билет, подделанный `X-User-Id`,
+  поддельная подпись, кража refresh token, 429 на входе.
+- Вручную: прямой вызов `/internal/**` на порту сервиса без токена → 401; Redis остановлен → `GET /api/events` 200;
+  рестарт identity-service (новый временный ключ) → сценарий проходит, сервисы сами получают новые ключи и токены.

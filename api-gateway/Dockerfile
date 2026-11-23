@@ -14,6 +14,7 @@ COPY seat-service/pom.xml seat-service/
 COPY booking-service/pom.xml booking-service/
 COPY payment-service/pom.xml payment-service/
 COPY ticket-service/pom.xml ticket-service/
+COPY identity-service/pom.xml identity-service/
 COPY api-gateway/src api-gateway/src
 # The cache mount keeps downloaded dependencies between builds of all services
 RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q -pl api-gateway -am package -DskipTests

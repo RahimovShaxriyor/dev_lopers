@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static uz.devlopers.common.security.TestJwts.user;
 
 import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
@@ -50,7 +51,8 @@ import uz.devlopers.payment.service.PaymentConfirmationRetryJob;
 import uz.devlopers.payment.service.PaymentService;
 
 /** Real PostgreSQL; booking-service is a Mockito mock; the mock provider is spied to count charges. */
-@SpringBootTest(properties = {"payment.scheduling.enabled=false", "payment.confirmation-retry.min-age=PT0S"})
+@SpringBootTest(properties = {"payment.scheduling.enabled=false", "payment.confirmation-retry.min-age=PT0S",
+        "security.service-client.client-secret=test-secret"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class PaymentIntegrationTest {
@@ -101,10 +103,10 @@ class PaymentIntegrationTest {
                 .andExpect(jsonPath("$.id").value(paymentId));
         verify(paymentProvider, times(1)).charge(anyLong(), anyString(), anyString(), eq(key));
 
-        mockMvc.perform(get("/api/payments/{id}", paymentId).header("X-User-Id", USER))
+        mockMvc.perform(get("/api/payments/{id}", paymentId).with(user(USER)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCESS"));
-        mockMvc.perform(get("/api/payments/{id}", paymentId).header("X-User-Id", "someone-else"))
+        mockMvc.perform(get("/api/payments/{id}", paymentId).with(user("someone-else")))
                 .andExpect(status().isNotFound());
     }
 
@@ -178,7 +180,7 @@ class PaymentIntegrationTest {
         retryJob.retryUnconfirmedPayments();
 
         long paymentId = paymentIdForBooking();
-        mockMvc.perform(get("/api/payments/{id}", paymentId).header("X-User-Id", USER))
+        mockMvc.perform(get("/api/payments/{id}", paymentId).with(user(USER)))
                 .andExpect(jsonPath("$.status").value("SUCCESS"))
                 .andExpect(jsonPath("$.bookingConfirmed").value(true));
     }
@@ -206,7 +208,7 @@ class PaymentIntegrationTest {
         retryJob.retryUnconfirmedPayments();
         retryJob.retryUnconfirmedPayments();
 
-        mockMvc.perform(get("/api/payments/{id}", paymentIdForBooking()).header("X-User-Id", USER))
+        mockMvc.perform(get("/api/payments/{id}", paymentIdForBooking()).with(user(USER)))
                 .andExpect(jsonPath("$.status").value("REFUNDED"))
                 .andExpect(jsonPath("$.failureReason").value("BOOKING_EXPIRED"));
         verify(paymentProvider, times(1)).refund(anyString(), anyLong(), anyString());
@@ -229,8 +231,15 @@ class PaymentIntegrationTest {
     }
 
     @Test
+    void paymentWithoutTokenReturns401() throws Exception {
+        mockMvc.perform(post("/api/payments").header("Idempotency-Key", "k-1").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"bookingId\":1,\"cardToken\":\"tok_success\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void idempotencyKeyHeaderIsRequired() throws Exception {
-        mockMvc.perform(post("/api/payments").header("X-User-Id", USER).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/api/payments").with(user(USER)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"bookingId\":1,\"cardToken\":\"tok_success\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
@@ -267,7 +276,7 @@ class PaymentIntegrationTest {
 
     private ResultActions pay(String key, String user, long booking, String cardToken) throws Exception {
         return mockMvc.perform(post("/api/payments")
-                .header("X-User-Id", user)
+                .with(user(user))
                 .header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"bookingId\":%d,\"cardToken\":\"%s\"}".formatted(booking, cardToken)));

@@ -1,0 +1,100 @@
+package uz.devlopers.common.security;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
+import uz.devlopers.common.client.RestClients;
+
+/** A fake identity-service and a fake target service on one local HTTP server. */
+class ServiceTokenInterceptorTest {
+
+    private HttpServer server;
+    private final AtomicInteger issuedTokens = new AtomicInteger();
+    private final List<String> seenAuthorization = new CopyOnWriteArrayList<>();
+    /** The target answers 401 to this token once (as if it expired). */
+    private volatile String rejectedToken = "";
+
+    @BeforeEach
+    void start() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/auth/token", exchange -> {
+            String body = "{\"accessToken\":\"token-" + issuedTokens.incrementAndGet() + "\",\"expiresIn\":300}";
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.createContext("/internal/target", exchange -> {
+            String authorization = exchange.getRequestHeaders().getFirst("Authorization");
+            seenAuthorization.add(authorization);
+            int status = ("Bearer " + rejectedToken).equals(authorization) ? 401 : 204;
+            exchange.sendResponseHeaders(status, -1);
+            exchange.close();
+        });
+        server.start();
+    }
+
+    @AfterEach
+    void stop() {
+        server.stop(0);
+    }
+
+    @Test
+    void tokenIsCachedAndRenewedAfter401() {
+        RestClient client = client(new ServiceTokenProvider(
+                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                "booking-service", "secret", Clock.systemUTC()));
+
+        call(client);
+        call(client);
+        assertThat(issuedTokens).hasValue(1);
+        assertThat(seenAuthorization).containsExactly("Bearer token-1", "Bearer token-1");
+
+        rejectedToken = "token-1";
+        call(client);
+        assertThat(issuedTokens).hasValue(2);
+        assertThat(seenAuthorization).endsWith("Bearer token-1", "Bearer token-2");
+    }
+
+    @Test
+    void identityServiceDownMeansResourceAccessException() {
+        ServiceTokenProvider provider = new ServiceTokenProvider(
+                RestClients.create("http://127.0.0.1:1", Duration.ofMillis(300), Duration.ofMillis(300)),
+                "booking-service", "secret", Clock.systemUTC());
+        assertThatThrownBy(() -> call(client(provider))).isInstanceOf(ResourceAccessException.class);
+    }
+
+    @Test
+    void blankSecretFailsAtStartup() {
+        assertThatThrownBy(() -> new ServiceTokenProvider(RestClient.create(), "booking-service", " ",
+                Clock.systemUTC())).isInstanceOf(IllegalStateException.class);
+    }
+
+    private RestClient client(ServiceTokenProvider provider) {
+        return RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1),
+                new ServiceTokenInterceptor(provider));
+    }
+
+    private static void call(RestClient client) {
+        client.post().uri("/internal/target").retrieve().toBodilessEntity();
+    }
+
+    private String baseUrl() {
+        return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+}

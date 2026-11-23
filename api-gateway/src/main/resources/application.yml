@@ -13,6 +13,10 @@ spring:
             response-timeout: 20s
           # Only /api/** is routed. Service-to-service endpoints (/internal/**) are NOT reachable from outside.
           routes:
+            - id: identity-service
+              uri: ${IDENTITY_SERVICE_URL:http://localhost:8086}
+              predicates:
+                - Path=/api/auth/**,/api/users,/api/users/**
             - id: event-service
               uri: ${EVENT_SERVICE_URL:http://localhost:8081}
               predicates:
@@ -33,6 +37,30 @@ spring:
               uri: ${TICKET_SERVICE_URL:http://localhost:8085}
               predicates:
                 - Path=/api/tickets,/api/tickets/**
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      # Short timeouts: if Redis is down, requests pass without rate limiting instead of waiting
+      timeout: 500ms
+      connect-timeout: 500ms
+
+security:
+  jwt:
+    jwk-set-uri: ${JWT_JWK_SET_URI:http://localhost:8086/.well-known/jwks.json}
+    issuer: ${JWT_ISSUER:ticket-booking-identity}
+    audience: ${JWT_AUDIENCE:ticket-booking-api}
+
+gateway:
+  rate-limit:
+    # per client IP: login / registration / refresh
+    auth:
+      replenish-rate: ${RATE_LIMIT_AUTH_PER_SECOND:2}
+      burst-capacity: ${RATE_LIMIT_AUTH_BURST:20}
+    # per user (or IP when anonymous): everything else
+    api:
+      replenish-rate: ${RATE_LIMIT_API_PER_SECOND:20}
+      burst-capacity: ${RATE_LIMIT_API_BURST:40}
 
 management:
   endpoints:

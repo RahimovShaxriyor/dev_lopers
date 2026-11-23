@@ -10,6 +10,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static uz.devlopers.common.security.TestJwts.service;
+import static uz.devlopers.common.security.TestJwts.user;
 
 import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
@@ -35,7 +37,8 @@ import uz.devlopers.booking.service.BookingExpiryJob;
 import uz.devlopers.common.exception.ConflictException;
 
 /** Real PostgreSQL; seat-service and ticket-service are replaced with Mockito mocks. */
-@SpringBootTest(properties = {"booking.scheduling.enabled=false", "booking.expiry.grace=PT0S"})
+@SpringBootTest(properties = {"booking.scheduling.enabled=false", "booking.expiry.grace=PT0S",
+        "security.service-client.client-secret=test-secret"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class BookingIntegrationTest {
@@ -68,7 +71,7 @@ class BookingIntegrationTest {
     void fullHappyPath() throws Exception {
         long bookingId = createBooking(USER);
 
-        mockMvc.perform(get("/api/bookings/{id}", bookingId).header("X-User-Id", USER))
+        mockMvc.perform(get("/api/bookings/{id}", bookingId).with(user(USER)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PENDING"))
                 .andExpect(jsonPath("$.amountMinor").value(15_000_000))
@@ -109,22 +112,42 @@ class BookingIntegrationTest {
     @Test
     void otherUserCannotSeeOrCancelBooking() throws Exception {
         long bookingId = createBooking(USER);
-        mockMvc.perform(get("/api/bookings/{id}", bookingId).header("X-User-Id", "intruder"))
+        mockMvc.perform(get("/api/bookings/{id}", bookingId).with(user("intruder")))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("BOOKING_NOT_FOUND"));
         cancel(bookingId, "intruder").andExpect(status().isNotFound());
     }
 
     @Test
-    void missingUserHeaderReturns400() throws Exception {
+    void requestWithoutTokenReturns401() throws Exception {
         mockMvc.perform(post("/api/bookings").contentType(MediaType.APPLICATION_JSON).content("{\"seatId\":1}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    void userIdHeaderFromClientIsIgnored() throws Exception {
+        long bookingId = createBooking(USER);
+        // an attacker sends the victim's id in X-User-Id: the id from the token is used
+        mockMvc.perform(get("/api/bookings/{id}", bookingId).with(user("intruder")).header("X-User-Id", USER))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void internalApiNeedsServiceToken() throws Exception {
+        long bookingId = createBooking(USER);
+        mockMvc.perform(get("/internal/bookings/{id}", bookingId).with(user(USER)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(get("/internal/bookings/{id}", bookingId))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/internal/bookings/{id}", bookingId).with(service("payment-service")))
+                .andExpect(status().isOk());
     }
 
     @Test
     void bodyValidationErrorsAreKeyedByField() throws Exception {
-        mockMvc.perform(post("/api/bookings").header("X-User-Id", USER)
+        mockMvc.perform(post("/api/bookings").with(user(USER))
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
@@ -157,7 +180,7 @@ class BookingIntegrationTest {
 
         expiryJob.expireOverdueBookings();
 
-        mockMvc.perform(get("/api/bookings/{id}", bookingId).header("X-User-Id", USER))
+        mockMvc.perform(get("/api/bookings/{id}", bookingId).with(user(USER)))
                 .andExpect(jsonPath("$.status").value("EXPIRED"));
         verify(seatClient).releaseQuietly(eq(seatId), any(UUID.class));
         confirm(bookingId, 7)
@@ -174,7 +197,7 @@ class BookingIntegrationTest {
         confirm(bookingId, 8)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("BOOKING_EXPIRED"));
-        mockMvc.perform(get("/api/bookings/{id}", bookingId).header("X-User-Id", USER))
+        mockMvc.perform(get("/api/bookings/{id}", bookingId).with(user(USER)))
                 .andExpect(jsonPath("$.status").value("EXPIRED"));
     }
 
@@ -191,16 +214,16 @@ class BookingIntegrationTest {
     }
 
     private ResultActions createRequest(String user) throws Exception {
-        return mockMvc.perform(post("/api/bookings").header("X-User-Id", user)
+        return mockMvc.perform(post("/api/bookings").with(user(user))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"seatId\":" + seatId + "}"));
     }
 
     private ResultActions confirm(long bookingId, long paymentId) throws Exception {
-        return mockMvc.perform(post("/internal/bookings/{id}/confirm", bookingId)
+        return mockMvc.perform(post("/internal/bookings/{id}/confirm", bookingId).with(service("payment-service"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"paymentId\":" + paymentId + "}"));
     }
 
     private ResultActions cancel(long bookingId, String user) throws Exception {
-        return mockMvc.perform(post("/api/bookings/{id}/cancel", bookingId).header("X-User-Id", user));
+        return mockMvc.perform(post("/api/bookings/{id}/cancel", bookingId).with(user(user)));
     }
 }

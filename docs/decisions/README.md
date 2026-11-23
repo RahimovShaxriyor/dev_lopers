@@ -10,5 +10,6 @@
 | [0003](0003-money-as-long-minor-units.md) | Деньги — `long` в тийинах | Принято |
 | [0004](0004-hold-grace-period.md) | Grace-период после истечения hold/брони | Принято |
 | [0005](0005-common-module.md) | Общий технический модуль `common` | Принято |
-| [0006](0006-identity-service-jwt.md) | Собственный identity-service, JWT RS256 + JWKS | Принято, реализация — этап 2 |
-| [0007](0007-rate-limiting-redis.md) | Rate limiting в gateway через Redis | Принято, реализация — этап 2 |
+| [0006](0006-identity-service-jwt.md) | Собственный identity-service, JWT RS256 + JWKS | Принято, реализовано (этап 2) |
+| [0007](0007-rate-limiting-redis.md) | Rate limiting в gateway через Redis | Принято, реализовано (этап 2) |
+| [0008](0008-security-implementation.md) | Детали безопасности: сервисные токены, ключи, ротация refresh, правила доступа | Принято |

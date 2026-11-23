@@ -1,6 +1,7 @@
-### Validation error -> 400 VALIDATION_FAILED with field errors
+### Validation error -> 400 VALIDATION_FAILED with field errors (run ticket-booking-flow.http 0a first)
 POST {{gateway}}/api/events
 Content-Type: application/json
+Authorization: Bearer {{adminToken}}
 
 { "title": "", "venue": "Tashkent", "startsAt": "2020-01-01T10:00:00+05:00" }
 
@@ -16,20 +17,37 @@ Content-Type: application/json
 
 {}
 
-### Missing X-User-Id -> 400 BAD_REQUEST
+### No token -> 401 UNAUTHORIZED
 POST {{gateway}}/api/bookings
 Content-Type: application/json
 
 { "seatId": 1 }
 
+### Broken token -> 401 INVALID_TOKEN
+GET {{gateway}}/api/bookings/1
+Authorization: Bearer not-a-real-token
+
+### USER creates an event -> 403 FORBIDDEN
+POST {{gateway}}/api/events
+Content-Type: application/json
+Authorization: Bearer {{aliceToken}}
+
+{ "title": "Not allowed", "venue": "Tashkent", "startsAt": "2030-01-01T10:00:00+05:00" }
+
+### Wrong password -> 401 INVALID_CREDENTIALS (many attempts -> 429 RATE_LIMITED)
+POST {{gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "nobody@example.com", "password": "wrong-password" }
+
 ### Declined card (mock) -> 201 with status FAILED, reason CARD_DECLINED
 POST {{gateway}}/api/payments
 Content-Type: application/json
-X-User-Id: alice
+Authorization: Bearer {{aliceToken}}
 Idempotency-Key: {{$uuid}}
 
 { "bookingId": 1, "cardToken": "tok_fail" }
 
 ### Cancel a pending booking (idempotent)
 POST {{gateway}}/api/bookings/1/cancel
-X-User-Id: alice
+Authorization: Bearer {{aliceToken}}
