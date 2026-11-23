@@ -99,28 +99,36 @@ class ServiceTokenInterceptorTest {
     }
 
     @Test
-    void slowIdentityServiceIsCalledOnceAndThenCallsFailFast() {
+    void backOffStartsAfterTheFailedCallNotBeforeIt() {
+        MutableClock clock = new MutableClock();
         server.removeContext("/internal/auth/token");
         AtomicInteger tokenRequests = new AtomicInteger();
         server.createContext("/internal/auth/token", exchange -> {
             tokenRequests.incrementAndGet();
-            try {
-                Thread.sleep(1500); // longer than the 1 s read timeout below
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+            clock.advance(Duration.ofSeconds(6)); // a slow identity-service: longer than the 5 s back-off
             exchange.sendResponseHeaders(500, -1);
             exchange.close();
         });
         RestClient client = client(new ServiceTokenProvider(
                 RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1)),
-                "booking-service", "secret", Clock.systemUTC()));
+                "booking-service", "secret", clock));
 
         assertThatThrownBy(() -> call(client)).isInstanceOf(ResourceAccessException.class);
-        long started = System.nanoTime();
         assertThatThrownBy(() -> call(client)).isInstanceOf(ResourceAccessException.class);
-        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofMillis(300));
         assertThat(tokenRequests).hasValue(1);
+    }
+
+    @Test
+    void late401ForAnOldTokenDoesNotRemoveTheNewOne() {
+        ServiceTokenProvider provider = new ServiceTokenProvider(
+                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                "booking-service", "secret", Clock.systemUTC());
+        String first = provider.token();
+        provider.invalidate(first);
+        String second = provider.token();
+        provider.invalidate(first); // a 401 for the old token arrives late
+        assertThat(provider.token()).isEqualTo(second);
+        assertThat(issuedTokens).hasValue(2);
     }
 
     @Test
@@ -149,7 +157,7 @@ class ServiceTokenInterceptorTest {
 
     private static final class MutableClock extends Clock {
 
-        private java.time.Instant now = java.time.Instant.now();
+        private volatile java.time.Instant now = java.time.Instant.now();
 
         void advance(Duration duration) {
             now = now.plus(duration);

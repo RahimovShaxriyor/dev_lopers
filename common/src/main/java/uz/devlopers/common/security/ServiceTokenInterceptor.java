@@ -30,13 +30,14 @@ public class ServiceTokenInterceptor implements ClientHttpRequestInterceptor {
     @Override
     public ClientHttpResponse intercept(HttpRequest request, byte[] body, ClientHttpRequestExecution execution)
             throws IOException {
-        request.getHeaders().setBearerAuth(token());
+        String sentToken = token();
+        request.getHeaders().setBearerAuth(sentToken);
         ClientHttpResponse response = execution.execute(request, body);
         if (response.getStatusCode().value() != HttpStatus.UNAUTHORIZED.value()) {
             return response;
         }
         response.close();
-        tokenProvider.invalidate();
+        tokenProvider.invalidate(sentToken);
         request.getHeaders().setBearerAuth(token());
         return execution.execute(request, body);
     }

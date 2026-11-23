@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
@@ -30,7 +31,7 @@ public class ServiceTokenProvider {
     private final Clock clock;
     private final ReentrantLock fetchLock = new ReentrantLock();
 
-    private volatile CachedToken cached;
+    private final AtomicReference<CachedToken> cached = new AtomicReference<>();
     private volatile Instant nextAttemptAt = Instant.MIN;
 
     public ServiceTokenProvider(RestClient identityClient, String clientId, String clientSecret, Clock clock) {
@@ -49,7 +50,7 @@ public class ServiceTokenProvider {
      * if no valid token is available.
      */
     public String token() {
-        CachedToken current = cached;
+        CachedToken current = cached.get();
         Instant now = clock.instant();
         if (current != null && now.isBefore(current.refreshAt())) {
             return current.value();
@@ -65,22 +66,28 @@ public class ServiceTokenProvider {
                     fetchLock.unlock();
                 }
             }
-            return cached != null ? cached.value() : current.value();
+            CachedToken latest = cached.get();
+            return latest != null ? latest.value() : current.value();
         }
         return fetchWithoutValidToken();
     }
 
-    /** Forget the cached token (for example after a 401 from the called service). */
-    public void invalidate() {
-        cached = null;
-        nextAttemptAt = Instant.MIN;
+    /**
+     * The called service answered 401 to {@code rejectedToken} (for example after a key rotation): forget it.
+     * A newer token that another thread has already fetched is kept, and the back-off is not reset.
+     */
+    public void invalidate(String rejectedToken) {
+        CachedToken current = cached.get();
+        if (current != null && current.value().equals(rejectedToken)) {
+            cached.compareAndSet(current, null);
+        }
     }
 
     private String fetchWithoutValidToken() {
         failFastDuringBackOff();
         fetchLock.lock();
         try {
-            CachedToken current = cached;
+            CachedToken current = cached.get();
             if (current != null && clock.instant().isBefore(current.expiresAt())) {
                 return current.value(); // another thread has just got it
             }
@@ -113,7 +120,7 @@ public class ServiceTokenProvider {
                     ? lifetime.minus(REFRESH_BEFORE_EXPIRY)
                     : lifetime.dividedBy(2);
             Instant now = clock.instant();
-            cached = new CachedToken(response.accessToken(), now.plus(reuseFor), now.plus(lifetime));
+            cached.set(new CachedToken(response.accessToken(), now.plus(reuseFor), now.plus(lifetime)));
             return response.accessToken();
         } catch (RuntimeException e) {
             // measured AFTER the failed call: a slow identity-service must not eat the back-off time
