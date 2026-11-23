@@ -13,3 +13,4 @@
 | [0006](0006-identity-service-jwt.md) | Собственный identity-service, JWT RS256 + JWKS | Принято, реализовано (этап 2) |
 | [0007](0007-rate-limiting-redis.md) | Rate limiting в gateway через Redis | Принято, реализовано (этап 2) |
 | [0008](0008-security-implementation.md) | Детали безопасности: сервисные токены, ключи, ротация refresh, правила доступа | Принято |
+| [0009](0009-web-frontend.md) | Веб-сайт: дизайн Immersive, тот же домен через nginx, refresh-токен в HttpOnly cookie | Принято |

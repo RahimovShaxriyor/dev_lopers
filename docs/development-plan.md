@@ -40,7 +40,7 @@
 | 2. Security | identity-service, JWT RS256/JWKS, refresh-ротация, RBAC, сервисные токены, Redis rate limit, security-тесты | выполнен (2026-11-23), см. [security.md](security.md) |
 | 3. Reliability | RabbitMQ, Transactional Outbox, идемпотентные consumers, DLQ | следующий |
 | 4. Business | организаторы, категории, поиск, мои брони/билеты, возврат оплаченной брони, check-in | ожидает |
-| 5. Frontend | React + TS + Vite, 14 страниц, uz/ru/en | ожидает |
+| 5. Frontend | Сайт на React + TS + Vite (дизайн Immersive), uz/ru/en, полный путь покупки, nginx в compose | выполнен в объёме текущего API (2026-11-23), см. [frontend/README.md](../frontend/README.md) |
 | 6. Production | мониторинг, backup, CI, CONTRIBUTING/шаблоны, нагрузочные тесты | ожидает |
 
 Ниже — исходный план этапа 1 (часть пунктов войдёт в этапы 2–6).

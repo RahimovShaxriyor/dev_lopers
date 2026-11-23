@@ -16,6 +16,8 @@ Chipta — бэкенд системы продажи билетов на мер
 - **Идемпотентные платежи.** Повтор запроса не приводит к повторному списанию.
 - **Аутентификация на JWT (RS256).** Токены проверяют и gateway, и каждый сервис. Ролевая модель USER / ORGANIZER / ADMIN.
 - **Изоляция данных.** У каждого сервиса своя база данных и своя учётная запись PostgreSQL.
+- **Веб-сайт.** React + TypeScript с 3D-сценой, uz / ru / en. Работает с API через тот же домен, refresh-токен
+  хранится в HttpOnly cookie.
 
 ## Содержание
 
@@ -32,7 +34,8 @@ Chipta — бэкенд системы продажи билетов на мер
 
 ```mermaid
 flowchart LR
-    client([Client]) --> gw[api-gateway]
+    client([Client]) --> web[web: nginx + React]
+    web -->|/api| gw[api-gateway]
     gw --- redis[(Redis)]
     gw --> identity[identity-service]
     gw --> event[event-service]
@@ -48,7 +51,8 @@ flowchart LR
 
 | Сервис | Порт | Назначение |
 |---|---|---|
-| `api-gateway` | 8080 | Единая точка входа: проверка JWT, rate limiting, маршрутизация, единый формат ошибок |
+| `web` | 3000 | Веб-сайт (React), `/api` проксируется на gateway; безопасные заголовки, CSP |
+| `api-gateway` | 8080 | Единая точка входа API: проверка JWT, rate limiting, маршрутизация, единый формат ошибок |
 | `identity-service` | 8086 | Учётные записи, роли, выпуск access- и refresh-токенов, JWKS, сервисные токены |
 | `event-service` | 8081 | Мероприятия |
 | `seat-service` | 8082 | Места, временное резервирование (hold), продажа |
@@ -70,7 +74,8 @@ flowchart LR
 | Язык и фреймворк | Java 21, Spring Boot 4.1 |
 | Gateway и безопасность | Spring Cloud Gateway, Spring Security (OAuth2 Resource Server) |
 | Данные | Spring Data JPA, Flyway, PostgreSQL 17, Redis 7 |
-| Тесты | JUnit 5, Testcontainers |
+| Тесты | JUnit 5, Testcontainers, Vitest, браузерный e2e в Chrome |
+| Веб | React 19, TypeScript, Vite, React Three Fiber, Motion, nginx |
 | Инфраструктура | Docker Compose, GitHub Actions |
 
 ## Быстрый старт
@@ -84,7 +89,7 @@ cp .env.example .env          # задайте пароли и секреты
 docker compose up -d --build --wait
 ```
 
-Gateway будет доступен на `http://localhost:8080`. При первом запуске:
+Сайт откроется на **http://localhost:3000**, API (gateway) — на `http://localhost:8080`. При первом запуске:
 - создаётся администратор из `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD`;
 - в профиле `dev` загружаются демонстрационные мероприятия и места.
 
@@ -105,7 +110,8 @@ Gateway будет доступен на `http://localhost:8080`. При пер�
 | `*_DB_PASSWORD` | Пароли пользователей PostgreSQL (по одному на сервис) |
 | `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET` | Учётные данные сервисов для межсервисных вызовов |
 | `IDENTITY_ADMIN_EMAIL`, `IDENTITY_ADMIN_PASSWORD` | Первый администратор |
-| `GATEWAY_HOST_PORT` | Порт gateway на хосте (по умолчанию 8080) |
+| `WEB_HOST_PORT` | Порт веб-сайта (по умолчанию 3000) |
+| `GATEWAY_HOST_PORT` | Порт gateway на хосте (по умолчанию 8080, только `127.0.0.1`) |
 | `BOOKING_HOLD_DURATION` | Сколько неоплаченная бронь удерживает место (по умолчанию `PT10M`) |
 | `RATE_LIMIT_*` | Лимиты запросов в gateway |
 
@@ -171,6 +177,7 @@ Integration-тесты запускаются на реальных PostgreSQL �
 Структура репозитория:
 
 ```
+frontend/            веб-сайт: React + TypeScript + Vite, nginx (см. frontend/README.md)
 api-gateway/         Spring Cloud Gateway
 identity-service/    учётные записи и токены
 event-service/       мероприятия
@@ -198,7 +205,8 @@ CI (GitHub Actions) на каждый push и pull request выполняет с
 Реализовано:
 - основной сценарий бронирования, оплаты и выпуска билетов;
 - аутентификация и авторизация;
-- rate limiting.
+- rate limiting;
+- веб-сайт с полным путём покупки (регистрация → места → бронь → тестовая оплата → билет с QR-кодом).
 
 Следующие этапы:
 
@@ -206,7 +214,7 @@ CI (GitHub Actions) на каждый push и pull request выполняет с
 |---|---|
 | Надёжность | Асинхронные события через RabbitMQ и Transactional Outbox |
 | Бизнес-функции | Каталог и поиск, возвраты, check-in, интеграция с платёжными провайдерами |
-| Веб-клиент | React + TypeScript |
+| Веб-клиент | «мои брони и билеты», категории и фото мероприятий (после доработки API) |
 | Эксплуатация | Мониторинг, резервное копирование, нагрузочное тестирование |
 
 ## Документация

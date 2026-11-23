@@ -98,6 +98,8 @@ gateway:
     ip:
       replenish-rate: ${RATE_LIMIT_IP_PER_SECOND:50}
       burst-capacity: ${RATE_LIMIT_IP_BURST:100}
+    # proxies in front of the gateway that set X-Forwarded-For (1 = the nginx of the web site)
+    trusted-proxies: ${RATE_LIMIT_TRUSTED_PROXIES:0}
     # per logged-in user
     user:
       replenish-rate: ${RATE_LIMIT_USER_PER_SECOND:20}

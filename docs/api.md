@@ -77,6 +77,10 @@
 
 - `expiresIn` и `refreshExpiresIn` указаны в секундах.
 - На `/api/auth/**` заголовок `Authorization` не нужен и игнорируется.
+- **Режим cookie (веб-сайт).** С заголовком `X-Refresh-Mode: cookie` у `login`, `refresh` и `logout`
+  refresh-токен не попадает в JSON: он приходит в cookie `chipta_refresh` (`HttpOnly`, `Secure`,
+  `SameSite=Strict`, `Path=/api/auth`). `refresh` и `logout` в этом режиме читают токен из cookie, тело не
+  нужно. Без заголовка cookie не читается — так кросс-сайтовые запросы не могут им воспользоваться.
 - Refresh token одноразовый: после `/refresh` используйте новый. Повторная отправка старого токена отзывает
   все токены этой сессии, и пользователю нужно войти заново.
 - Новые роли появляются в токене после refresh или повторного входа.

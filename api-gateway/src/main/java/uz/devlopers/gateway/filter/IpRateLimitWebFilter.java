@@ -27,7 +27,7 @@ public class IpRateLimitWebFilter implements WebFilter, Ordered {
             return chain.filter(exchange);
         }
         String bucket = RateLimits.isAuthApi(exchange) ? RateLimits.AUTH : RateLimits.IP;
-        return rateLimits.check(exchange, bucket, RateLimits.clientIp(exchange), () -> chain.filter(exchange));
+        return rateLimits.check(exchange, bucket, rateLimits.clientIp(exchange), () -> chain.filter(exchange));
     }
 
     @Override

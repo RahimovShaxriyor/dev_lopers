@@ -217,6 +217,8 @@ services:
       PAYMENT_SERVICE_URL: http://payment-service:8084
       TICKET_SERVICE_URL: http://ticket-service:8085
       REDIS_HOST: redis
+      # visitors come through the nginx of the web site: take their IP from X-Forwarded-For
+      RATE_LIMIT_TRUSTED_PROXIES: 1
       RATE_LIMIT_AUTH_PER_SECOND: ${RATE_LIMIT_AUTH_PER_SECOND:-2}
       RATE_LIMIT_AUTH_BURST: ${RATE_LIMIT_AUTH_BURST:-20}
       RATE_LIMIT_IP_PER_SECOND: ${RATE_LIMIT_IP_PER_SECOND:-50}
@@ -239,10 +241,27 @@ services:
       ticket-service:
         condition: service_healthy
     ports:
-      - "${GATEWAY_HOST_PORT:-8080}:8080"
+      # direct API access only from this machine; the public entry is the web site (nginx)
+      - "127.0.0.1:${GATEWAY_HOST_PORT:-8080}:8080"
     healthcheck:
       <<: *service-healthcheck
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
+
+  # The web site: React app + /api proxied to the gateway (one origin, no CORS)
+  web:
+    build:
+      context: frontend
+    restart: unless-stopped
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    ports:
+      - "${WEB_HOST_PORT:-3000}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz | grep -q ok"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
 
 volumes:
   postgres-data:

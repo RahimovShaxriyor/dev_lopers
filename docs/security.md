@@ -46,6 +46,22 @@ sequenceDiagram
   токенов со случайным `kid` не нагружает identity-service.
 - **`/api/auth/**`** игнорирует заголовок `Authorization`: просроченный access token не мешает вызвать `/refresh`.
 
+## Веб-сайт
+
+- **Refresh-токен** хранится в HttpOnly cookie (`chipta_refresh`, `Secure`, `SameSite=Strict`, `Path=/api/auth`).
+  JavaScript его не видит, поэтому XSS не может его украсть. Access-токен живёт только в памяти страницы.
+- **CSRF.** Cookie читается только с заголовком `X-Refresh-Mode: cookie`, а такой заголовок нельзя отправить
+  кросс-сайтовой формой; дополнительно действует SameSite=Strict.
+- **nginx.**
+  - строгий `Content-Security-Policy`: скрипты, шрифты и запросы только со своего домена;
+  - `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`;
+  - файлы не встраиваются как `data:`, поэтому CSP не нужно ослаблять.
+- **Rate limit за nginx.** nginx записывает адрес посетителя в `X-Forwarded-For`, gateway доверяет ровно одному
+  прокси (`RATE_LIMIT_TRUSTED_PROXIES=1`). Порт gateway в compose открыт только на `127.0.0.1`: публичный вход
+  только через сайт, поэтому подделать адрес своим заголовком нельзя.
+- `REFRESH_COOKIE_SECURE=false` нужен только при доступе по HTTP не с `localhost`. В production должен быть
+  HTTPS.
+
 ## Секреты
 
 | Секрет | Где задаётся | Примечание |
@@ -61,7 +77,8 @@ sequenceDiagram
 
 - [ ] Задан постоянный ключ (`docker-compose.jwt-key.yml`), файл смонтирован только в identity-service.
 - [ ] Все `change-me` заменены, секреты сервисов — случайные строки длиной от 32 символов.
-- [ ] Порты сервисов (8081–8086) и PostgreSQL не доступны из внешней сети, наружу — только gateway (за HTTPS).
+- [ ] Порты сервисов (8081–8086), gateway и PostgreSQL не доступны из внешней сети, наружу — только сайт `web` (за HTTPS).
+- [ ] `RATE_LIMIT_TRUSTED_PROXIES` равен реальному числу прокси перед gateway (балансировщик + nginx = 2).
 - [ ] За балансировщиком: лимит по IP настроен на `X-Forwarded-For` доверенного прокси.
 - [ ] Redis доступен gateway; мониторинг ошибок `Error calling rate limiter lua` (означает работу без лимита).
 

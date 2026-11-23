@@ -31,6 +31,9 @@ identity:
   service-token-ttl: PT5M
   # PKCS#8 PEM file (scripts/generate-jwt-key.sh). Empty = temporary key, development only.
   private-key-file: ${JWT_PRIVATE_KEY_FILE:}
+  refresh-cookie:
+    # true = the cookie is sent only over HTTPS. Browsers treat http://localhost as secure, so local runs work.
+    secure: ${REFRESH_COOKIE_SECURE:true}
   admin:
     email: ${IDENTITY_ADMIN_EMAIL:}
     password: ${IDENTITY_ADMIN_PASSWORD:}

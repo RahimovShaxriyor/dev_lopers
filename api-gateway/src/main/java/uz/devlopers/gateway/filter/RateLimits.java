@@ -4,6 +4,8 @@ import java.net.InetSocketAddress;
 import java.util.function.Supplier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.cloud.gateway.filter.ratelimit.RedisRateLimiter;
+import org.springframework.cloud.gateway.support.ipresolver.RemoteAddressResolver;
+import org.springframework.cloud.gateway.support.ipresolver.XForwardedRemoteAddressResolver;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
@@ -28,10 +30,14 @@ public class RateLimits {
 
     private final RedisRateLimiter rateLimiter;
     private final ProblemResponses problems;
+    private final RemoteAddressResolver addressResolver;
 
     public RateLimits(RedisRateLimiter rateLimiter, RateLimitProperties properties, ProblemResponses problems) {
         this.rateLimiter = rateLimiter;
         this.problems = problems;
+        this.addressResolver = properties.trustedProxies() > 0
+                ? XForwardedRemoteAddressResolver.maxTrustedIndex(properties.trustedProxies())
+                : new RemoteAddressResolver() { };
         rateLimiter.getConfig().put(AUTH, toConfig(properties.auth()));
         rateLimiter.getConfig().put(IP, toConfig(properties.ip()));
         rateLimiter.getConfig().put(USER, toConfig(properties.user()));
@@ -63,12 +69,16 @@ public class RateLimits {
     }
 
     /**
-     * The TCP peer address. Behind a load balancer it would be the balancer's address; then the
-     * X-Forwarded-For header of the trusted proxy must be used instead.
+     * The client address: the TCP peer, or (behind our nginx, gateway.rate-limit.trusted-proxies=1) the address
+     * that the proxy wrote into X-Forwarded-For. Without that, all visitors of the web site would share
+     * nginx's address and one rate limit.
      */
-    public static String clientIp(ServerWebExchange exchange) {
-        InetSocketAddress address = exchange.getRequest().getRemoteAddress();
-        return address != null && address.getAddress() != null ? address.getAddress().getHostAddress() : "unknown";
+    public String clientIp(ServerWebExchange exchange) {
+        InetSocketAddress address = addressResolver.resolve(exchange);
+        if (address == null) {
+            return "unknown";
+        }
+        return address.getAddress() != null ? address.getAddress().getHostAddress() : address.getHostString();
     }
 
     private static RedisRateLimiter.Config toConfig(RateLimitProperties.Limit limit) {

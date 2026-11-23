@@ -1,0 +1,80 @@
+/*
+ * Shapes of the backend responses (see Swagger: /swagger-ui.html on the gateway).
+ * Money is an integer in tiyin, times are ISO-8601 UTC strings.
+ */
+
+export interface Page<T> {
+  items: T[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export type EventStatus = 'DRAFT' | 'PUBLISHED' | 'CANCELLED' | 'COMPLETED';
+
+export interface EventDto {
+  id: number;
+  title: string;
+  description: string | null;
+  venue: string;
+  startsAt: string;
+  status: EventStatus;
+}
+
+/** status is the effective one: an expired hold is already shown as AVAILABLE. */
+export interface SeatDto {
+  id: number;
+  eventId: number;
+  rowLabel: string;
+  seatNumber: number;
+  priceMinor: number;
+  currency: string;
+  status: 'AVAILABLE' | 'HELD' | 'SOLD';
+  heldUntil: string | null;
+}
+
+export type BookingStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED';
+
+export interface BookingDto {
+  id: number;
+  userId: string;
+  eventId: number;
+  seatId: number;
+  amountMinor: number;
+  currency: string;
+  status: BookingStatus;
+  expiresAt: string;
+  paymentId: number | null;
+  ticketId: string | null;
+}
+
+export interface PaymentDto {
+  id: number;
+  bookingId: number;
+  amountMinor: number;
+  status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUNDED';
+  failureReason: string | null;
+  bookingConfirmed: boolean;
+}
+
+export interface TicketDto {
+  id: string;
+  bookingId: number;
+  eventId: number;
+  seatId: number;
+  qrToken: string;
+  status: 'VALID' | 'USED' | 'CANCELLED';
+  issuedAt: string;
+}
+
+export interface TokenDto {
+  accessToken: string;
+  expiresIn: number;
+}
+
+export interface UserDto {
+  id: string;
+  email: string;
+  roles: string[];
+}

@@ -151,6 +151,48 @@ class IdentityIntegrationTest {
     }
 
     @Test
+    void webClientsGetTheRefreshTokenOnlyInAnHttpOnlyCookie() throws Exception {
+        String email = randomEmail();
+        register(email, PASSWORD);
+        var login = mockMvc.perform(post("/api/auth/login").header("X-Refresh-Mode", "cookie")
+                        .contentType(MediaType.APPLICATION_JSON).content(credentials(email, PASSWORD)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").exists())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist())
+                .andReturn().getResponse();
+        String setCookie = login.getHeader("Set-Cookie");
+        assertThat(setCookie).contains("chipta_refresh=", "HttpOnly", "SameSite=Strict", "Path=/api/auth", "Secure");
+        String first = login.getCookie("chipta_refresh").getValue();
+
+        // without the header the cookie is ignored (protection against cross-site requests)
+        mockMvc.perform(post("/api/auth/refresh").cookie(new jakarta.servlet.http.Cookie("chipta_refresh", first)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
+
+        var refreshed = mockMvc.perform(post("/api/auth/refresh").header("X-Refresh-Mode", "cookie")
+                        .cookie(new jakarta.servlet.http.Cookie("chipta_refresh", first)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist())
+                .andReturn().getResponse();
+        String second = refreshed.getCookie("chipta_refresh").getValue();
+        assertThat(second).isNotEqualTo(first);
+
+        // a reused cookie is rejected and removed
+        var reused = mockMvc.perform(post("/api/auth/refresh").header("X-Refresh-Mode", "cookie")
+                        .cookie(new jakarta.servlet.http.Cookie("chipta_refresh", first)))
+                .andExpect(status().isUnauthorized())
+                .andReturn().getResponse();
+        assertThat(reused.getHeader("Set-Cookie")).contains("Max-Age=0");
+
+        // logout reads the cookie and clears it
+        var logout = mockMvc.perform(post("/api/auth/logout").header("X-Refresh-Mode", "cookie")
+                        .cookie(new jakarta.servlet.http.Cookie("chipta_refresh", second)))
+                .andExpect(status().isNoContent())
+                .andReturn().getResponse();
+        assertThat(logout.getHeader("Set-Cookie")).contains("Max-Age=0");
+    }
+
+    @Test
     void onlyAdminCanChangeRolesAndNewRolesComeWithRefresh() throws Exception {
         String email = randomEmail();
         String userId = JsonPath.read(register(email, PASSWORD).andReturn().getResponse().getContentAsString(), "$.id");
