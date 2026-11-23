@@ -1,18 +1,19 @@
 package uz.devlopers.gateway.filter;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
  * Token bucket limits ({@code gateway.rate-limit.*}): {@code replenishRate} requests per second on average,
- * up to {@code burstCapacity} at once.
+ * up to {@code burstCapacity} at once. The values (and their defaults) are in application.yml.
  *
- * @param auth for /api/auth/** per IP address (protects against password guessing)
- * @param api  for all other routes per user (or per IP address for anonymous requests)
+ * @param auth /api/auth/** per client IP (protects against password guessing)
+ * @param ip   every other /api/** request per client IP, checked BEFORE the token: bad or random tokens
+ *             are limited too
+ * @param user requests of one logged-in user (from any IP)
  */
 @ConfigurationProperties("gateway.rate-limit")
-public record RateLimitProperties(@DefaultValue Limit auth, @DefaultValue Limit api) {
+public record RateLimitProperties(Limit auth, Limit ip, Limit user) {
 
-    public record Limit(@DefaultValue("2") int replenishRate, @DefaultValue("20") int burstCapacity) {
+    public record Limit(int replenishRate, int burstCapacity) {
     }
 }

@@ -80,9 +80,70 @@ class ServiceTokenInterceptorTest {
     }
 
     @Test
+    void afterAFailureCallsFailFastForAFewSeconds() {
+        server.removeContext("/internal/auth/token");
+        AtomicInteger tokenRequests = new AtomicInteger();
+        server.createContext("/internal/auth/token", exchange -> {
+            tokenRequests.incrementAndGet();
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        RestClient client = client(new ServiceTokenProvider(
+                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                "booking-service", "secret", Clock.systemUTC()));
+
+        assertThatThrownBy(() -> call(client)).isInstanceOf(ResourceAccessException.class);
+        assertThatThrownBy(() -> call(client)).isInstanceOf(ResourceAccessException.class);
+        assertThat(tokenRequests).hasValue(1);
+        assertThat(seenAuthorization).isEmpty();
+    }
+
+    @Test
+    void stillValidTokenIsUsedWhenIdentityServiceFails() {
+        MutableClock clock = new MutableClock();
+        RestClient client = client(new ServiceTokenProvider(
+                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                "booking-service", "secret", clock));
+        call(client); // token-1, valid 300 s, renewed after 240 s
+
+        server.removeContext("/internal/auth/token");
+        server.createContext("/internal/auth/token", exchange -> {
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        clock.advance(Duration.ofSeconds(250));
+        call(client);
+        assertThat(seenAuthorization).containsExactly("Bearer token-1", "Bearer token-1");
+    }
+
+    @Test
     void blankSecretFailsAtStartup() {
         assertThatThrownBy(() -> new ServiceTokenProvider(RestClient.create(), "booking-service", " ",
                 Clock.systemUTC())).isInstanceOf(IllegalStateException.class);
+    }
+
+    private static final class MutableClock extends Clock {
+
+        private java.time.Instant now = java.time.Instant.now();
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public java.time.ZoneId getZone() {
+            return java.time.ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public java.time.Instant instant() {
+            return now;
+        }
     }
 
     private RestClient client(ServiceTokenProvider provider) {

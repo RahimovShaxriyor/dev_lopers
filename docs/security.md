@@ -34,8 +34,16 @@ sequenceDiagram
   `SERVICE` (только сервисы, только `/internal/**`).
 - **Защита в глубину:** токен проверяют и gateway, и каждый сервис. Даже прямой запрос на порт сервиса без токена
   получает 401, а `/internal/**` без сервисного токена — 401/403.
-- **Rate limiting:** Redis, token bucket. `/api/auth/**` — по IP, остальное — по пользователю. Превышение —
-  `429 RATE_LIMITED` + `Retry-After: 1`. При недоступном Redis запросы проходят (fail-open) с задержкой до 0,5 с.
+- **Rate limiting:** Redis, token bucket.
+  - `/api/auth/**` — по IP;
+  - остальные `/api/**` — по IP, до проверки токена;
+  - с валидным токеном — ещё и по пользователю.
+
+  Превышение — `429 RATE_LIMITED` + `Retry-After: 1`. При недоступном Redis запросы проходят (fail-open)
+  с задержкой до 0,5 с.
+- **JWKS:** ключи кэшируются. При незнакомом `kid` они перечитываются не чаще раза в 30 с, поэтому поток
+  токенов со случайным `kid` не нагружает identity-service.
+- **`/api/auth/**`** игнорирует заголовок `Authorization`: просроченный access token не мешает вызвать `/refresh`.
 
 ## Секреты
 
@@ -44,13 +52,13 @@ sequenceDiagram
 | Пароли БД (`*_DB_PASSWORD`) | `.env` | у каждого сервиса свой пользователь БД |
 | `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET` | `.env` | длинные случайные строки (`openssl rand -hex 32`) |
 | `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD` | `.env` | создаёт первого администратора; пароль после входа лучше сменить вручную в БД (API смены пароля — этап 4) |
-| Ключ подписи JWT | файл `JWT_PRIVATE_KEY_FILE` | `./scripts/generate-jwt-key.sh`; `infra/secrets/` и `*.pem` в `.gitignore` |
+| Ключ подписи JWT | `infra/secrets/jwt-private.pem` | `./scripts/generate-jwt-key.sh`, запуск: `docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d`; `infra/secrets/` и `*.pem` в `.gitignore` |
 
 `.env` никогда не коммитится. В `.env.example` — только заглушки `change-me`.
 
 ## Production-чеклист
 
-- [ ] Задан постоянный ключ (`JWT_PRIVATE_KEY_FILE`), файл смонтирован только в identity-service.
+- [ ] Задан постоянный ключ (`docker-compose.jwt-key.yml`), файл смонтирован только в identity-service.
 - [ ] Все `change-me` заменены, секреты сервисов — случайные строки длиной от 32 символов.
 - [ ] Порты сервисов (8081–8086) и PostgreSQL не доступны из внешней сети, наружу — только gateway (за HTTPS).
 - [ ] За балансировщиком: лимит по IP настроен на `X-Forwarded-For` доверенного прокси.
@@ -61,9 +69,17 @@ sequenceDiagram
 - Тесты: `IdentityIntegrationTest` (регистрация, вход, ротация и кража refresh, logout, роли, сервисный токен, JWKS,
   поддельная подпись, просроченный токен, чужие `iss`/`aud`), `RefreshTokenConcurrencyIntegrationTest`
   (20 параллельных refresh одного токена → 1 успех), `ApiGatewayRoutingTest` (401, `X-User-*` из токена,
-  6 видов плохих токенов, 429), `RateLimitFailOpenTest`, тесты 401/403/«чужое = 404» в каждом сервисе,
+  6 видов плохих токенов, токены со случайным `kid` → не больше одной загрузки JWKS, `/api/auth/**` игнорирует
+  токен, 429), `RateLimitFailOpenTest`, тесты 401/403/«чужое = 404» в каждом сервисе,
   `ServiceTokenInterceptorTest`.
 - `scripts/e2e-smoke.sh` на запущенной системе: роли, 401/403, чужие бронь/платёж/билет, подделанный `X-User-Id`,
   поддельная подпись, кража refresh token, 429 на входе.
-- Вручную: прямой вызов `/internal/**` на порту сервиса без токена → 401; Redis остановлен → `GET /api/events` 200;
-  рестарт identity-service (новый временный ключ) → сценарий проходит, сервисы сами получают новые ключи и токены.
+- Вручную:
+  - прямой вызов `/internal/**` на порту сервиса без токена → 401;
+  - Redis остановлен → `GET /api/events` 200;
+  - рестарт identity-service с новым временным ключом → сценарий проходит, сервисы сами получают новые ключи
+    и токены;
+  - постоянный ключ → `kid` после рестарта тот же;
+  - identity-service остановлен → бронь создаётся (201) с ещё действующим сервисным токеном;
+  - 15 токенов со случайным `kid` → все 401;
+  - `/api/auth/refresh` с мусорным `Authorization` → 200.

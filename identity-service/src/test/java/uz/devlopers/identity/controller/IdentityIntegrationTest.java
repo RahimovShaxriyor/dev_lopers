@@ -118,7 +118,14 @@ class IdentityIntegrationTest {
         String first = JsonPath.read(login(email, PASSWORD).andReturn().getResponse().getContentAsString(),
                 "$.refreshToken");
 
-        String second = JsonPath.read(refresh(first).andExpect(status().isOk())
+        // the client still sends its expired access token: /api/auth/** ignores it
+        Instant past = Instant.now().minus(Duration.ofHours(1));
+        String expiredAccess = sign(jwtEncoder, claims -> claims.issuedAt(past.minusSeconds(60)).expiresAt(past));
+        String second = JsonPath.read(mockMvc.perform(post("/api/auth/refresh")
+                        .header("Authorization", "Bearer " + expiredAccess)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"" + first + "\"}"))
+                .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(), "$.refreshToken");
         assertThat(second).isNotEqualTo(first);
 

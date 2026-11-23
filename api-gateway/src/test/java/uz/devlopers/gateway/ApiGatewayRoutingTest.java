@@ -11,8 +11,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
 import org.junit.jupiter.api.AfterAll;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -35,6 +39,7 @@ import org.testcontainers.utility.DockerImageName;
         "gateway.rate-limit.auth.replenish-rate=1",
         "gateway.rate-limit.auth.burst-capacity=3"
 })
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @AutoConfigureWebTestClient
 @Testcontainers
 class ApiGatewayRoutingTest {
@@ -45,6 +50,7 @@ class ApiGatewayRoutingTest {
             .withExposedPorts(6379);
 
     private static HttpServer fakeServices;
+    private static final AtomicInteger JWKS_DOWNLOADS = new AtomicInteger();
 
     @Autowired
     private WebTestClient webTestClient;
@@ -52,7 +58,11 @@ class ApiGatewayRoutingTest {
     @BeforeAll
     static void startFakeServices() throws IOException {
         fakeServices = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        fakeServices.createContext("/.well-known/jwks.json", exchange -> send(exchange, 200, TestTokens.jwks()));
+        fakeServices.createContext("/.well-known/jwks.json", exchange -> {
+            JWKS_DOWNLOADS.incrementAndGet();
+            send(exchange, 200, TestTokens.jwks());
+        });
+        fakeServices.createContext("/api/auth", exchange -> send(exchange, 200, "{" + seenHeaders(exchange) + "}"));
         fakeServices.createContext("/api/events", exchange -> {
             boolean found = exchange.getRequestURI().getPath().equals("/api/events/1");
             send(exchange, found ? 200 : 404, found
@@ -78,7 +88,7 @@ class ApiGatewayRoutingTest {
         registry.add("SEAT_SERVICE_URL", () -> closed);
         registry.add("PAYMENT_SERVICE_URL", () -> closed);
         registry.add("TICKET_SERVICE_URL", () -> closed);
-        registry.add("IDENTITY_SERVICE_URL", () -> closed);
+        registry.add("IDENTITY_SERVICE_URL", () -> fake);
     }
 
     // ---- routing and errors ----
@@ -182,9 +192,39 @@ class ApiGatewayRoutingTest {
         }
     }
 
-    // ---- rate limiting (auth bucket: burst 3 in this test) ----
+    @Test
+    void randomKeyIdsDoNotMakeTheGatewayDownloadKeysForEveryRequest() {
+        String valid = TestTokens.user("u-1", "USER");
+        webTestClient.get().uri("/api/bookings/1").header("Authorization", "Bearer " + valid).exchange()
+                .expectStatus().isOk(); // keys are cached now
+        int before = JWKS_DOWNLOADS.get();
+        for (int i = 0; i < 10; i++) {
+            RSAKey randomKey = TestTokens.generate("kid-" + i);
+            webTestClient.get().uri("/api/bookings/1")
+                    .header("Authorization", "Bearer " + TestTokens.sign(randomKey, claims -> claims))
+                    .exchange()
+                    .expectStatus().isUnauthorized()
+                    .expectBody().jsonPath("$.code").isEqualTo("INVALID_TOKEN");
+        }
+        // one download for the first unknown kid, then at most once per 30 s
+        org.assertj.core.api.Assertions.assertThat(JWKS_DOWNLOADS.get() - before).isLessThanOrEqualTo(1);
+    }
+
+    // ---- auth endpoints (the auth bucket has burst 3 in this test, so these tests run in a fixed order) ----
 
     @Test
+    @Order(1)
+    void authEndpointsIgnoreTheAccessToken() {
+        // a client may still send its expired token when it calls /api/auth/refresh
+        Date past = Date.from(Instant.now().minusSeconds(3600));
+        String expired = TestTokens.sign(TestTokens.KEY, claims -> claims.issueTime(past).expirationTime(past));
+        webTestClient.post().uri("/api/auth/refresh").header("Authorization", "Bearer " + expired).exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.seenUser").isEqualTo("null");
+    }
+
+    @Test
+    @Order(2)
     void authEndpointsAreRateLimitedPerIp() {
         int limited = 0;
         for (int i = 0; i < 6; i++) {

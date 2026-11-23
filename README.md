@@ -42,6 +42,9 @@ curl http://localhost:8080/actuator/health
 Остановить: `docker compose down` · Остановить и удалить данные БД: `docker compose down -v`.
 
 При первом старте создаётся администратор из `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD` (`.env`).
+Токены подписываются временным ключом, который меняется при каждом рестарте identity-service. Постоянный ключ:
+`./scripts/generate-jwt-key.sh` и `docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d`
+(см. [docs/security.md](docs/security.md)).
 
 **Обновление с этапа 1 на существующем volume** (база `identity_db` создаётся init-скриптом только на пустом volume):
 

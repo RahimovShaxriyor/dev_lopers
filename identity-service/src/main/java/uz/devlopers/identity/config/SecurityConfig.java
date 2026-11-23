@@ -6,6 +6,8 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
 import uz.devlopers.common.security.Roles;
 import uz.devlopers.common.security.ServiceSecurity;
@@ -21,6 +23,17 @@ public class SecurityConfig {
                 // services prove who they are with client id + secret in the body
                 .requestMatchers(HttpMethod.POST, "/internal/auth/token").permitAll()
                 .requestMatchers(HttpMethod.PUT, "/api/users/*/roles").hasRole(Roles.ADMIN));
+    }
+
+    /**
+     * Login, registration, refresh and logout do not use the access token. A client that still sends its
+     * expired access token to /api/auth/refresh must get new tokens, not 401. Spring Security picks up
+     * this bean automatically.
+     */
+    @Bean
+    public BearerTokenResolver bearerTokenResolver() {
+        DefaultBearerTokenResolver resolver = new DefaultBearerTokenResolver();
+        return request -> request.getRequestURI().startsWith("/api/auth/") ? null : resolver.resolve(request);
     }
 
     @Bean

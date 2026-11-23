@@ -1,0 +1,12 @@
+# Optional: a permanent signing key for access tokens (instead of a temporary one per start).
+#
+#   ./scripts/generate-jwt-key.sh                        # creates infra/secrets/jwt-private.pem
+#   docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d
+#
+# The key file is mounted read-only into identity-service only.
+services:
+  identity-service:
+    environment:
+      JWT_PRIVATE_KEY_FILE: /run/secrets/jwt-private.pem
+    volumes:
+      - ./infra/secrets/jwt-private.pem:/run/secrets/jwt-private.pem:ro

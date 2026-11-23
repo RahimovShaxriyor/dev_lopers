@@ -57,10 +57,14 @@ gateway:
     auth:
       replenish-rate: ${RATE_LIMIT_AUTH_PER_SECOND:2}
       burst-capacity: ${RATE_LIMIT_AUTH_BURST:20}
-    # per user (or IP when anonymous): everything else
-    api:
-      replenish-rate: ${RATE_LIMIT_API_PER_SECOND:20}
-      burst-capacity: ${RATE_LIMIT_API_BURST:40}
+    # per client IP, checked before the token: all other /api/** requests
+    ip:
+      replenish-rate: ${RATE_LIMIT_IP_PER_SECOND:50}
+      burst-capacity: ${RATE_LIMIT_IP_BURST:100}
+    # per logged-in user
+    user:
+      replenish-rate: ${RATE_LIMIT_USER_PER_SECOND:20}
+      burst-capacity: ${RATE_LIMIT_USER_BURST:40}
 
 management:
   endpoints:
