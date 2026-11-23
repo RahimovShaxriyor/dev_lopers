@@ -1,4 +1,10 @@
 # Chipta web: static files of the React app + /api proxied to the gateway (same origin, no CORS).
+# This is a template: the nginx image fills ${API_UPSTREAM} and ${DNS_RESOLVER} from the environment at start.
+#
+# Behind a load balancer: let nginx take the visitor address from it, then keep overwriting X-Forwarded-For below:
+#   set_real_ip_from 10.0.0.0/8;   # the load balancer network
+#   real_ip_header X-Forwarded-For;
+# The gateway then still trusts exactly one proxy (RATE_LIMIT_TRUSTED_PROXIES=1).
 server {
     listen 8080;
     server_name _;
@@ -16,9 +22,13 @@ server {
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
     add_header X-Frame-Options "DENY" always;
 
+    # Look the gateway up again every 10 s: a recreated container gets a new IP address
+    resolver ${DNS_RESOLVER} valid=10s ipv6=off;
+    set $gateway http://${API_UPSTREAM};
+
     # API -> gateway. The client IP is passed on for rate limiting.
     location /api/ {
-        proxy_pass http://api-gateway:8080;
+        proxy_pass $gateway;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         # the visitor's address, overwriting anything the client sent (the gateway trusts exactly one proxy)

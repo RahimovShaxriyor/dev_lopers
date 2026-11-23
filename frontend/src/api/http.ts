@@ -17,6 +17,13 @@ const TIMEOUT_MS = 20_000;
 
 let accessToken: string | null = null;
 let refreshing: Promise<boolean> | null = null;
+/** Server time minus device time, from the Date header: hold timers must not trust the device clock. */
+let serverClockOffsetMs = 0;
+
+/** "Now" by the server's clock (accurate to about a second). */
+export function serverNow(): number {
+  return Date.now() + serverClockOffsetMs;
+}
 const sessionListeners = new Set<(signedIn: boolean) => void>();
 
 export function setAccessToken(token: string | null) {
@@ -53,7 +60,11 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   return parse<T>(response);
 }
 
-/** Uses the refresh cookie to get a new access token. Returns false if there is no valid session. */
+/**
+ * Uses the refresh cookie to get a new access token. Returns false if that did not work.
+ * Only a real "no valid session" answer (401) ends the session; a network error, 429 or 5xx keeps it,
+ * so a short outage does not log the visitor out in the middle of a purchase.
+ */
 export function refreshSession(): Promise<boolean> {
   refreshing ??= (async () => {
     try {
@@ -64,11 +75,13 @@ export function refreshSession(): Promise<boolean> {
       });
       accessToken = tokens.accessToken;
       return true;
-    } catch {
-      const hadSession = accessToken !== null;
-      accessToken = null;
-      if (hadSession) {
-        sessionListeners.forEach((listener) => listener(false));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        const hadSession = accessToken !== null;
+        accessToken = null;
+        if (hadSession) {
+          sessionListeners.forEach((listener) => listener(false));
+        }
       }
       return false;
     } finally {
@@ -104,6 +117,10 @@ async function send(path: string, options: RequestOptions, auth: boolean): Promi
 }
 
 async function parse<T>(response: Response): Promise<T> {
+  const serverDate = Date.parse(response.headers.get('Date') ?? '');
+  if (!Number.isNaN(serverDate)) {
+    serverClockOffsetMs = serverDate - Date.now();
+  }
   if (response.status === 204) {
     return undefined as T;
   }

@@ -50,6 +50,10 @@ sequenceDiagram
 
 - **Refresh-токен** хранится в HttpOnly cookie (`chipta_refresh`, `Secure`, `SameSite=Strict`, `Path=/api/auth`).
   JavaScript его не видит, поэтому XSS не может его украсть. Access-токен живёт только в памяти страницы.
+- **Несколько вкладок.** Вкладки одного браузера могут обновить токен одновременно с одной и той же cookie.
+  Повтор того же refresh-токена в течение 5 секунд (`identity.refresh-reuse-grace`) считается такой параллельной
+  попыткой: выдаётся новый токен, сессия не обрывается. Повтор позже — признак кражи: вся семья токенов
+  отзывается.
 - **CSRF.** Cookie читается только с заголовком `X-Refresh-Mode: cookie`, а такой заголовок нельзя отправить
   кросс-сайтовой формой; дополнительно действует SameSite=Strict.
 - **nginx.**
@@ -78,7 +82,9 @@ sequenceDiagram
 - [ ] Задан постоянный ключ (`docker-compose.jwt-key.yml`), файл смонтирован только в identity-service.
 - [ ] Все `change-me` заменены, секреты сервисов — случайные строки длиной от 32 символов.
 - [ ] Порты сервисов (8081–8086), gateway и PostgreSQL не доступны из внешней сети, наружу — только сайт `web` (за HTTPS).
-- [ ] `RATE_LIMIT_TRUSTED_PROXIES` равен реальному числу прокси перед gateway (балансировщик + nginx = 2).
+- [ ] За балансировщиком: в nginx сайта включены `set_real_ip_from <сеть балансировщика>` и
+  `real_ip_header X-Forwarded-For` (пример — в `frontend/nginx/default.conf.template`).
+  `RATE_LIMIT_TRUSTED_PROXIES` остаётся `1`: nginx всегда перезаписывает заголовок, а gateway доверяет только ему.
 - [ ] За балансировщиком: лимит по IP настроен на `X-Forwarded-For` доверенного прокси.
 - [ ] Redis доступен gateway; мониторинг ошибок `Error calling rate limiter lua` (означает работу без лимита).
 

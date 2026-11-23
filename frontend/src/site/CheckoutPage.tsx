@@ -1,6 +1,7 @@
 import { motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { serverNow } from '../api/http';
 import type { EventDto, SeatDto, TicketDto } from '../api/types';
 import { useCheckoutFlow, type CheckoutProblem } from '../shared/booking/useCheckoutFlow';
 import { useSeatSelection } from '../shared/booking/useSeatSelection';
@@ -45,7 +46,7 @@ function Checkout({ event, seats }: { event: EventDto; seats: SeatDto[] }) {
   const { t, locale } = useI18n();
   const facts = useEventFacts(event);
   const selection = useSeatSelection(event.id, seats);
-  const flow = useCheckoutFlow(event.id, seats);
+  const flow = useCheckoutFlow(event.id);
   const [card, setCard] = useState<string>(TEST_CARDS[0].token);
   useDocumentTitle(`${t('checkout.title')} — ${event.title}`);
   const accent = { ['--accent' as string]: facts.palette[0], ['--accent-2' as string]: facts.palette[1] };
@@ -55,7 +56,19 @@ function Checkout({ event, seats }: { event: EventDto; seats: SeatDto[] }) {
     return <Loading tall />;
   }
   if (state.step === 'done') {
-    return <Success event={event} tickets={state.tickets} seats={seats} />;
+    return <Success event={event} tickets={state.tickets} seats={seats} partial={state.partial} />;
+  }
+  if (state.step === 'ticketsError') {
+    return (
+      <PageShell>
+        <div className={styles.statePanel} role="alert">
+          <h1>{t('checkout.ticketsError')}</h1>
+          <button type="button" className={styles.button} onClick={flow.retryTickets}>
+            {t('checkout.retryTickets')}
+          </button>
+        </div>
+      </PageShell>
+    );
   }
 
   // seats of the order: the selection before reserving, the bookings after
@@ -117,11 +130,7 @@ function Checkout({ event, seats }: { event: EventDto; seats: SeatDto[] }) {
 
         {flow.problem && <ProblemText problem={flow.problem} />}
 
-        {state.step === 'expired' && (
-          <p className={styles.fieldError} role="alert">
-            {t('checkout.expired')}
-          </p>
-        )}
+        {state.step === 'expired' && <FocusedAlert text={t('checkout.expired')} />}
 
         {(state.step === 'review' || state.step === 'reserving') && (
           <>
@@ -139,9 +148,11 @@ function Checkout({ event, seats }: { event: EventDto; seats: SeatDto[] }) {
 
         {(state.step === 'payment' || state.step === 'paying') && (
           <>
-            <Countdown until={state.expiresAt} onExpire={flow.expire} />
+            <StepHeading text={t('checkout.payment')} />
+            {/* the hold timer runs only while waiting for the visitor; during a payment the server decides */}
+            {state.step === 'payment' && <Countdown until={state.expiresAt} onExpire={() => void flow.expire()} />}
             <fieldset className={styles.cards} disabled={state.step === 'paying'}>
-              <legend className={styles.blockTitle}>{t('checkout.payment')}</legend>
+              <legend className="visually-hidden">{t('checkout.payment')}</legend>
               <p className={styles.testNote}>{t('checkout.testMode')}</p>
               {TEST_CARDS.map((option) => (
                 <label key={option.token} className={styles.cardOption}>
@@ -174,11 +185,7 @@ function Checkout({ event, seats }: { event: EventDto; seats: SeatDto[] }) {
           </>
         )}
 
-        {state.step === 'confirming' && (
-          <p className={styles.muted} role="status">
-            <span className={styles.spinner} aria-hidden="true" /> {t('checkout.confirming')}
-          </p>
-        )}
+        {state.step === 'confirming' && <Confirming text={t('checkout.confirming')} />}
       </div>
     </div>
   );
@@ -194,17 +201,50 @@ function ProblemText({ problem }: { problem: NonNullable<CheckoutProblem> }) {
   );
 }
 
-/** "Seats are held for 9:41" - when it reaches zero the bookings expire in the backend too. */
+/** Heading of a new checkout step: gets the focus, so keyboard and screen reader users land on it. */
+function StepHeading({ text }: { text: string }) {
+  const heading = useFocusOnMount<HTMLHeadingElement>();
+  return (
+    <h2 ref={heading} tabIndex={-1} className={styles.blockTitle}>
+      {text}
+    </h2>
+  );
+}
+
+function FocusedAlert({ text }: { text: string }) {
+  const alert = useFocusOnMount<HTMLParagraphElement>();
+  return (
+    <p ref={alert} tabIndex={-1} className={styles.fieldError} role="alert">
+      {text}
+    </p>
+  );
+}
+
+function Confirming({ text }: { text: string }) {
+  const status = useFocusOnMount<HTMLParagraphElement>();
+  return (
+    <p ref={status} tabIndex={-1} className={styles.muted} role="status">
+      <span className={styles.spinner} aria-hidden="true" /> {text}
+    </p>
+  );
+}
+
+/**
+ * "Seats are held for 9:41". Counted by the server clock (the device clock may be wrong);
+ * onExpire is called once when it reaches zero.
+ */
 function Countdown({ until, onExpire }: { until: string; onExpire: () => void }) {
   const { t } = useI18n();
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => serverNow());
   const left = Math.max(0, Date.parse(until) - now);
+  const expired = useRef(false);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => setNow(serverNow()), 1000);
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    if (left === 0) {
+    if (left === 0 && !expired.current) {
+      expired.current = true;
       onExpire();
     }
   }, [left, onExpire]);
@@ -217,7 +257,17 @@ function Countdown({ until, onExpire }: { until: string; onExpire: () => void })
   );
 }
 
-function Success({ event, tickets, seats }: { event: EventDto; tickets: TicketDto[]; seats: SeatDto[] }) {
+function Success({
+  event,
+  tickets,
+  seats,
+  partial,
+}: {
+  event: EventDto;
+  tickets: TicketDto[];
+  seats: SeatDto[];
+  partial: boolean;
+}) {
   const { t } = useI18n();
   const heading = useFocusOnMount<HTMLHeadingElement>();
   const facts = useEventFacts(event);
@@ -231,6 +281,11 @@ function Success({ event, tickets, seats }: { event: EventDto; tickets: TicketDt
         <h1 id="success-title" ref={heading} tabIndex={-1} className={styles.pageTitle}>
           {t('success.title')}
         </h1>
+        {partial && (
+          <p className={styles.testNote} role="status">
+            {t('checkout.partial')}
+          </p>
+        )}
         <p className={styles.muted}>{t('success.text')}</p>
         {tickets.map((ticket, index) => (
           <motion.div

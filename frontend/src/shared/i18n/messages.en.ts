@@ -131,5 +131,12 @@ export const en: Record<MessageKey, string> = {
   'error.PAYMENT_REFUNDED': 'The seat could not be kept, the money was refunded. Please choose another seat.',
   'error.UNEXPECTED_ERROR': 'Something went wrong. Please try again.',
   'error.CARD_DECLINED': 'The bank declined the payment. Please try again.',
+  'checkout.partial': 'Not all seats were paid: the others were released and not charged. Your tickets are below.',
+  'checkout.ticketsError': 'The payment went through, but the tickets did not load. Try again — the tickets are safe.',
+  'checkout.retryTickets': 'Load the tickets',
+  'error.PAYMENT_ALREADY_EXISTS': 'A payment for this booking is already in progress. Wait a moment and reload the page.',
+  'error.BOOKING_ALREADY_CONFIRMED': 'This booking is already paid.',
+  'error.BOOKING_NOT_PENDING': 'This booking can no longer be paid.',
+  'error.BOOKING_NOT_FOUND': 'The booking was not found. Please choose the seats again.',
   'error.UNAUTHORIZED': 'Your session has ended. Please log in again.',
 };

@@ -131,5 +131,12 @@ export const uz: Record<MessageKey, string> = {
   'error.PAYMENT_REFUNDED': 'Joyni saqlab boʻlmadi, pul qaytarildi. Boshqa joy tanlang.',
   'error.UNEXPECTED_ERROR': 'Nimadir notoʻgʻri ketdi. Qayta urinib koʻring.',
   'error.CARD_DECLINED': 'Bank toʻlovni rad etdi. Qayta urinib koʻring.',
+  'checkout.partial': 'Barcha joylar toʻlanmadi: qolganlari boʻshatildi, ular uchun pul yechilmadi. Chiptalaringiz quyida.',
+  'checkout.ticketsError': 'Toʻlov oʻtdi, lekin chiptalar yuklanmadi. Qayta urinib koʻring — chiptalar yoʻqolmaydi.',
+  'checkout.retryTickets': 'Chiptalarni yuklash',
+  'error.PAYMENT_ALREADY_EXISTS': 'Bu bron boʻyicha toʻlov allaqachon bajarilmoqda. Biroz kutib, sahifani yangilang.',
+  'error.BOOKING_ALREADY_CONFIRMED': 'Bu bron allaqachon toʻlangan.',
+  'error.BOOKING_NOT_PENDING': 'Bu bronni endi toʻlab boʻlmaydi.',
+  'error.BOOKING_NOT_FOUND': 'Bron topilmadi. Joylarni qayta tanlang.',
   'error.UNAUTHORIZED': 'Seans tugadi. Qaytadan kiring.',
 };

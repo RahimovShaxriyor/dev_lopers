@@ -182,6 +182,8 @@ expect_eq 200 "$status" "refresh gives new tokens"
 NEW_REFRESH=$(body | jq -r .refreshToken)
 status=$(request GET "/api/bookings/$BOOKING_ID" "" "$(body | jq -r .accessToken)")
 expect_eq 200 "$status" "new access token works"
+echo "   waiting 6 s: a reuse within 5 s counts as a parallel refresh of the same browser (two tabs)"
+sleep 6
 status=$(request POST /api/auth/refresh "{\"refreshToken\":\"$OLD_REFRESH\"}")
 expect_eq 401 "$status" "old refresh token used again (theft)"
 status=$(request POST /api/auth/refresh "{\"refreshToken\":\"$NEW_REFRESH\"}")

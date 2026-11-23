@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './ApiError';
-import { onSessionChange, request, setAccessToken } from './http';
+import { hasAccessToken, onSessionChange, request, setAccessToken } from './http';
 
 type Reply = { status: number; body?: unknown };
 
@@ -57,6 +57,20 @@ describe('http client', () => {
     const unsubscribe = onSessionChange(listener);
     await expect(request('/me')).rejects.toMatchObject({ status: 401, code: 'INVALID_TOKEN' });
     expect(listener).toHaveBeenCalledWith(false);
+    unsubscribe();
+  });
+
+  it('keeps the session when the refresh fails for a temporary reason (429, 5xx, network)', async () => {
+    setAccessToken('old');
+    fakeBackend({
+      '/me': [{ status: 401, body: { code: 'INVALID_TOKEN' } }, { status: 200, body: { id: 'u' } }],
+      '/auth/refresh': [{ status: 429, body: { code: 'RATE_LIMITED' } }],
+    });
+    const listener = vi.fn();
+    const unsubscribe = onSessionChange(listener);
+    await expect(request('/me')).rejects.toMatchObject({ status: 401 });
+    expect(listener).not.toHaveBeenCalled();
+    expect(hasAccessToken()).toBe(true);
     unsubscribe();
   });
 

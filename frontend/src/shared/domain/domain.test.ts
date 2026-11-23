@@ -86,10 +86,14 @@ describe('formatting', () => {
 });
 
 describe('safeNext', () => {
+  const origin = 'https://chipta.example';
+
   it('only allows local paths', () => {
-    expect(safeNext('/events/1/checkout')).toBe('/events/1/checkout');
-    expect(safeNext('//evil.example')).toBe('/');
-    expect(safeNext('https://evil.example')).toBe('/');
-    expect(safeNext(null)).toBe('/');
+    expect(safeNext('/events/1/checkout?x=1', origin)).toBe('/events/1/checkout?x=1');
+    expect(safeNext('//evil.example', origin)).toBe('/');
+    expect(safeNext('/\\evil.example', origin)).toBe('/');
+    expect(safeNext('/\t/evil.example', origin)).toBe('/');
+    expect(safeNext('https://evil.example', origin)).toBe('/');
+    expect(safeNext(null, origin)).toBe('/');
   });
 });

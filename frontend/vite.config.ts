@@ -17,7 +17,7 @@ export default defineConfig({
     proxy: { '/api': { target: apiTarget, changeOrigin: true } },
   },
   build: {
-    // never inline files as data: URLs - the Content-Security-Policy (nginx.conf) allows fonts only from 'self'
+    // never inline files as data: URLs - the Content-Security-Policy (nginx/default.conf.template) allows fonts only from 'self'
     assetsInlineLimit: 0,
     // three.js is big; it is loaded only by the 3D hero chunk, never on phones
     chunkSizeWarningLimit: 1000,

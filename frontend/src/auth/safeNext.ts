@@ -1,4 +1,15 @@
-/** Only allows paths of this site as a return address (no open redirect to other domains). */
-export function safeNext(value: string | null): string {
-  return value && value.startsWith('/') && !value.startsWith('//') ? value : '/';
+/**
+ * Only allows addresses of this site as the return address after login (no open redirect).
+ * Parsed as a URL, so tricks like "//evil.example", "/\\evil.example" or "/\t/evil.example" are rejected.
+ */
+export function safeNext(value: string | null, origin: string = window.location.origin): string {
+  if (!value || !value.startsWith('/')) {
+    return '/';
+  }
+  try {
+    const url = new URL(value, origin);
+    return url.origin === origin ? url.pathname + url.search + url.hash : '/';
+  } catch {
+    return '/';
+  }
 }

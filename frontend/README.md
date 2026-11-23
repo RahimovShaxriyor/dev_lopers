@@ -43,19 +43,22 @@ npm run e2e         # real browser against the running system (needs `docker com
 | Topic | Implementation |
 |---|---|
 | API | `src/api/http.ts` is the only place with `fetch`. Errors are RFC 9457 Problem Details; the UI translates `code`, never shows `detail` (`src/shared/i18n/errorMessage.ts`) |
-| Login | Access token in memory only. Refresh token in an **HttpOnly cookie** (`X-Refresh-Mode: cookie`, identity-service): JavaScript never sees it. On 401 the client refreshes once and repeats the call; parallel calls share one refresh |
+| Login | Access token in memory only. Refresh token in an **HttpOnly cookie** (`X-Refresh-Mode: cookie`, identity-service): JavaScript never sees it. On 401 the client refreshes once and repeats the call; parallel calls share one refresh. Only a 401 from refresh ends the session (a network error or 429 does not). Several tabs may refresh at the same moment: identity-service allows that within 5 s |
 | Session after reload | On start the site calls `/api/auth/refresh` with the cookie, so a returning visitor stays logged in |
-| Purchase | The backend books one seat per booking, so the site creates one booking per seat. If any seat fails, the others are cancelled. Bookings and payment idempotency keys are kept in `sessionStorage`, so a reload continues the same purchase and a retried payment never charges twice (`src/shared/booking/useCheckoutFlow.ts`) |
+| Purchase | One booking per seat (the backend books one seat at a time). Reserving is all-or-nothing: if any seat fails, the others are cancelled. Each booking is paid with its own idempotency key, kept in `sessionStorage`: a reload continues the same purchase and a retried payment never charges twice. If only some seats get paid (decline, expiry, cancel), the paid tickets are always shown and the rest released (`src/shared/booking/useCheckoutFlow.ts`) |
+| Hold timer | Counted by the server clock (from the `Date` header). It runs only while waiting for the visitor, never during a payment |
 | Payment | Only the test provider of payment-service (`tok_success` / `tok_fail`). The page says so; Payme / Click / Uzum come with stage 4 |
 | Confirmation | If payment-service answers `BOOKING_CONFIRMATION_PENDING`, the site waits while the backend confirms by itself (polling, up to 2 minutes) |
 | Languages | uz / ru / en (`src/shared/i18n`). TypeScript and tests check that all dictionaries have the same keys and placeholders |
 | 3D | three.js / React Three Fiber stage in the hero. It is loaded lazily and only on screens ≥ 768 px with WebGL. Otherwise a CSS version is shown. With `prefers-reduced-motion` the scene is still and scroll effects are off |
 | Accessibility | Skip link, visible focus, seat buttons with full labels and `aria-pressed`, focus moves to the first invalid field and to the success heading, live regions for messages |
 
-### Production serving (`Dockerfile`, `nginx.conf`)
+### Production serving (`Dockerfile`, `nginx/default.conf.template`)
 
-- **Image.** Unprivileged nginx serves the build; `/api/` is proxied to `api-gateway`. Same origin, so CORS is not
-  needed and the SameSite=Strict cookie works.
+- **Image.** Unprivileged nginx serves the build; `/api/` is proxied to `API_UPSTREAM` (default
+  `api-gateway:8080`). Same origin, so CORS is not needed and the SameSite=Strict cookie works.
+- **Gateway address.** It is resolved again every 10 s (`DNS_RESOLVER`), so a recreated gateway container
+  (new IP) does not break the site.
 - **Security headers:** a strict `Content-Security-Policy` (scripts only from the site itself), `X-Frame-Options`,
   `nosniff`, `Referrer-Policy`, `Permissions-Policy`.
 - **Caching:** `/assets/*` (hashed names) for a year; `index.html` is never cached.
@@ -67,4 +70,6 @@ npm run e2e         # real browser against the running system (needs `docker com
 These need backend support first:
 - event categories, cities and images (the site uses generated artwork);
 - "my bookings / my tickets" lists (ticket links are shown after payment);
+- an idempotency key for creating bookings: if the answer is lost (timeout), the seat may stay held until the
+  hold expires;
 - real payment providers.

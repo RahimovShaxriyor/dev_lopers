@@ -37,6 +37,8 @@ import uz.devlopers.identity.TestcontainersConfiguration;
 /** Real PostgreSQL, real RS256 tokens: every request below goes through the real JWT checks. */
 @SpringBootTest(properties = {
         "identity.scheduling.enabled=false",
+        // reuse of a used refresh token is checked right away in these tests
+        "identity.refresh-reuse-grace=PT0S",
         "identity.admin.email=Admin@Example.com",
         "identity.admin.password=admin-password-1",
         "identity.service-clients.booking-service=booking-secret-for-tests"
