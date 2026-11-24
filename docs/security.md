@@ -12,11 +12,12 @@ sequenceDiagram
     participant I as identity-service
     participant B as booking-service
     participant S as seat-service
+
     C->>G: POST /api/auth/login {email, password}
     G->>I: (rate limit по IP)
     I-->>C: accessToken (JWT, 15 мин) + refreshToken (30 дней)
-    C->>G: POST /api/bookings, Authorization: Bearer <accessToken>
-    G->>G: подпись RS256 (JWKS), exp, iss, aud; X-User-* из токена
+    C->>G: POST /api/bookings, Authorization: Bearer accessToken
+    G->>G: подпись RS256 (JWKS), exp, iss, aud, X-User-* из токена
     G->>B: запрос + тот же токен
     B->>B: снова проверяет токен, userId = sub
     B->>S: /internal/seats/** + сервисный токен (роль SERVICE)
