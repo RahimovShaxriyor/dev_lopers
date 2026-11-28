@@ -15,8 +15,10 @@ flowchart LR
 
     st -.->|GET /internal/events/id| ev
     tk -.->|GET /internal/events/id owner| ev
-    bk -.->|/internal/seats/** hold, extend, sell, release| st
-    bk -.->|/internal/tickets issue| tk
+    bk -.->|/internal/seats/** hold, extend, sell, release, return| st
+    bk -.->|/internal/tickets issue, cancel| tk
+    bk -.->|/internal/events/id, cancelled| ev
+    bk -.->|/internal/payments/id/refund| pm
     pm -.->|/internal/bookings/** get, start-payment, release-payment, confirm| bk
 
     ev --- evdb[(event_db)]
@@ -47,6 +49,7 @@ flowchart LR
 | D4 | Ошибки: стабильный `code` + английский `detail` (Problem Details, RFC 9457) | Клиент опирается на `code`; переводы — позже |
 | D5 | Spring Boot 4.1.3 + Spring Cloud 2025.1.5 | Официальная совместимость 2025.1.x: Boot `>=4.0.0 <4.2.0-M1` (start.spring.io) |
 | D6 | Деньги — `long` в тийинах, время — UTC `timestamptz` | Нет ошибок округления и часовых поясов |
+| D7 | Возврат брони и отмена мероприятия: booking-service опрашивает event-service (`/internal/events/cancelled`), шаги возврата повторяются job'ом | Нет брокера; таблица броней сама хранит, что осталось сделать (ADR 0011) |
 
 Подробные решения — в [docs/decisions/](decisions/).
 

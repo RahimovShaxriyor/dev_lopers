@@ -28,6 +28,8 @@ clients:
 seat:
   # Longest allowed hold requested by booking-service.
   max-hold-duration: PT30M
+  # An event has at most this many seats, so GET /api/seats?eventId returns a bounded list in one response.
+  max-seats-per-event: 5000
   # How often expired holds are returned to AVAILABLE.
   hold-cleanup-interval: PT30S
   # A hold is treated as expired (seat can be taken / cleaned up) only this long after its deadline,

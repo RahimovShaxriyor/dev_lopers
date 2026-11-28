@@ -44,7 +44,7 @@ class BookingServiceTest {
     @BeforeEach
     void setUp() {
         bookingService = new BookingService(bookingRepository, new BookingMapper(), seatClient,
-                transactionTemplate, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofMinutes(10));
+                transactionTemplate, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofMinutes(10), 10);
     }
 
     @Test

@@ -173,6 +173,10 @@ services:
       DB_PASSWORD: ${BOOKING_DB_PASSWORD}
       SEAT_SERVICE_URL: http://seat-service:8082
       TICKET_SERVICE_URL: http://ticket-service:8085
+      # refunds and cancelled events (ADR 0011); payment-service is not in depends_on (it depends on
+      # booking-service), a refund step that finds it down is simply retried
+      EVENT_SERVICE_URL: http://event-service:8081
+      PAYMENT_SERVICE_URL: http://payment-service:8084
       BOOKING_HOLD_DURATION: ${BOOKING_HOLD_DURATION:-PT10M}
       IDENTITY_SERVICE_URL: http://identity-service:8086
       SERVICE_CLIENT_SECRET: ${BOOKING_SERVICE_CLIENT_SECRET}

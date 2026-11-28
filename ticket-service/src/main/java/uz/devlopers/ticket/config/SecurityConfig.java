@@ -17,7 +17,7 @@ public class SecurityConfig {
         return security.build(http, rules -> rules
                 // checking a ticket at the entrance is staff work
                 .requestMatchers(HttpMethod.POST, "/api/tickets/validate").hasAnyRole(Roles.ORGANIZER, Roles.ADMIN)
-                // tickets are issued only by booking-service after a confirmed payment
+                // tickets are issued (after a confirmed payment) and cancelled (refund) only by booking-service
                 .requestMatchers("/internal/tickets/**").access(ServiceSecurity.serviceClients("booking-service")));
     }
 }

@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -20,6 +22,8 @@ import uz.devlopers.payment.entity.PaymentStatus;
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     Optional<Payment> findByUserIdAndIdempotencyKey(String userId, String idempotencyKey);
+
+    Page<Payment> findByUserId(String userId, Pageable pageable);
 
     /** Payments with background work due (provider check, confirmation, refund, booking release). */
     @Query("""
@@ -95,6 +99,25 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
               and p.bookingConfirmed = false
             """)
     int markRefundPending(@Param("id") Long id, @Param("reason") String reason, @Param("now") Instant now);
+
+    /**
+     * booking-service refunds a paid booking (the user asked for it or the event was cancelled): the money goes
+     * back whether or not this service has recorded the confirmation yet. Done right away, retried if it fails.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Payment p
+            set p.status = uz.devlopers.payment.entity.PaymentStatus.REFUND_PENDING,
+                p.failureReason = :reason,
+                p.retryCount = 0,
+                p.nextRetryAt = :now,
+                p.updatedAt = :now,
+                p.version = p.version + 1
+            where p.id = :id
+              and p.status = uz.devlopers.payment.entity.PaymentStatus.SUCCESS
+            """)
+    int markRefundRequested(@Param("id") Long id, @Param("reason") String reason, @Param("now") Instant now);
 
     /**
      * The payment was given up as FAILED, but the provider charged it after all (its answer came late):

@@ -3,7 +3,9 @@ package uz.devlopers.event.service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -111,6 +113,15 @@ public class EventService {
     }
 
     /**
+     * For booking-service (service token): ids of events cancelled since {@code since}, newest first, at most
+     * {@code limit}. booking-service cancels and refunds the bookings of these events (ADR 0011).
+     */
+    @Transactional(readOnly = true)
+    public List<Long> cancelledSince(Instant since, int limit) {
+        return eventRepository.findCancelledIdsSince(since, Limit.of(limit));
+    }
+
+    /**
      * Full update by the owner or an ADMIN. Rules, in this order:
      * <ol>
      *   <li>a CANCELLED or COMPLETED event cannot be changed at all - 409 {@code EVENT_STATUS_FINAL};</li>
@@ -119,7 +130,8 @@ public class EventService {
      *       400 {@code EVENT_START_IN_PAST};</li>
      *   <li>COMPLETED only after the start - 409 {@code EVENT_NOT_STARTED}.</li>
      * </ol>
-     * Side effects of a cancellation (refunds, tickets) are not done here yet.
+     * Side effects of a cancellation (bookings cancelled, tickets cancelled, money refunded) are done by
+     * booking-service, which asks for cancelled events ({@link #cancelledSince}, ADR 0011).
      */
     @Transactional
     public EventResponse update(Long id, UpdateEventRequest request, CurrentUser editor) {

@@ -3,6 +3,7 @@ package uz.devlopers.seat.repository;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -18,7 +19,9 @@ import uz.devlopers.seat.entity.Seat;
  */
 public interface SeatRepository extends JpaRepository<Seat, Long> {
 
-    List<Seat> findByEventIdOrderByRowLabelAscSeatNumberAsc(Long eventId);
+    List<Seat> findByEventIdOrderByRowLabelAscSeatNumberAsc(Long eventId, Limit limit);
+
+    long countByEventId(Long eventId);
 
     @Query("""
             select s from Seat s
@@ -27,7 +30,8 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
                    or (s.status = uz.devlopers.seat.entity.SeatStatus.HELD and s.heldUntil < :expiredBefore))
             order by s.rowLabel, s.seatNumber
             """)
-    List<Seat> findAvailable(@Param("eventId") Long eventId, @Param("expiredBefore") Instant expiredBefore);
+    List<Seat> findAvailable(@Param("eventId") Long eventId, @Param("expiredBefore") Instant expiredBefore,
+                             Limit limit);
 
     /**
      * Holds the seat if it is free, its old hold expired before {@code expiredBefore} (deadline + grace),
@@ -100,6 +104,26 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
               and s.status = uz.devlopers.seat.entity.SeatStatus.HELD
             """)
     int release(@Param("seatId") Long seatId, @Param("token") UUID token, @Param("now") Instant now);
+
+    /**
+     * A sold seat goes back on sale after a refund (the booking was refunded or its event cancelled). Only the
+     * buyer's token can do it; repeating it does nothing. Whether the seat can be booked again is decided by
+     * {@link #hold} (it checks the event), so the seats of a cancelled event stay unsellable.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Seat s
+            set s.status = uz.devlopers.seat.entity.SeatStatus.AVAILABLE,
+                s.holdToken = null,
+                s.heldUntil = null,
+                s.updatedAt = :now,
+                s.version = s.version + 1
+            where s.id = :seatId
+              and s.holdToken = :token
+              and s.status = uz.devlopers.seat.entity.SeatStatus.SOLD
+            """)
+    int returnSold(@Param("seatId") Long seatId, @Param("token") UUID token, @Param("now") Instant now);
 
     /** Background cleanup: returns holds that expired before {@code expiredBefore} to AVAILABLE. */
     @Transactional

@@ -137,10 +137,10 @@
 
 | Метод | Путь | Ответ |
 |---|---|---|
-| POST | `/api/seats` | 201, список созданных мест (владелец мероприятия или `ADMIN`, в том числе в `DRAFT`) / 404 `EVENT_NOT_FOUND` (нет мероприятия или оно чужое) / 409 `SEAT_ALREADY_EXISTS`, `EVENT_NOT_OPEN` / 400 `DUPLICATE_SEAT_IN_REQUEST` |
-| GET | `/api/seats?eventId=1&availableOnly=true` | 200, список мест мероприятия |
-| GET | `/api/seats/{id}` | 200 / 404 |
-| GET | `/api/seats/{id}/availability` | 200 |
+| POST | `/api/seats` | 201, список созданных мест (владелец мероприятия или `ADMIN`, в том числе в `DRAFT`) / 404 `EVENT_NOT_FOUND` (нет мероприятия или оно чужое) / 409 `SEAT_ALREADY_EXISTS`, `EVENT_NOT_OPEN`, `SEAT_LIMIT_REACHED` (больше 5000 мест у мероприятия) / 400 `DUPLICATE_SEAT_IN_REQUEST` |
+| GET | `/api/seats?eventId=1&availableOnly=true` | 200, все места мероприятия одним списком (не больше 5000 — предел мест у мероприятия) / 404 `EVENT_NOT_FOUND` (нет мероприятия; места `DRAFT` видят только его организатор и `ADMIN`) |
+| GET | `/api/seats/{id}` | 200 / 404 (то же правило для `DRAFT`) |
+| GET | `/api/seats/{id}/availability` | 200 / 404 |
 
 Создание (до 500 мест за запрос, `currency` по умолчанию `UZS`):
 
@@ -158,22 +158,33 @@
 
 | Метод | Путь | Ответ |
 |---|---|---|
-| POST | `/api/bookings` `{"seatId":21}` | 201 `PENDING` / 409 `SEAT_NOT_AVAILABLE`, `EVENT_NOT_BOOKABLE`, `SEAT_ALREADY_BOOKED` / 404 `SEAT_NOT_FOUND` |
+| POST | `/api/bookings` `{"seatId":21}` | 201 `PENDING` / 409 `SEAT_NOT_AVAILABLE`, `EVENT_NOT_BOOKABLE`, `SEAT_ALREADY_BOOKED`, `BOOKING_LIMIT_REACHED` (уже 10 неоплаченных мест этого мероприятия) / 404 `SEAT_NOT_FOUND` |
+| GET | `/api/bookings?page=0&size=20` | 200, свои брони, новые первыми: `{items, page, size, totalElements, totalPages}` (`size` ≤ 100) |
 | GET | `/api/bookings/{id}` | 200 (только своя бронь, иначе 404) |
 | POST | `/api/bookings/{id}/cancel` | 200 `CANCELLED` (повтор безопасен) / 409 `BOOKING_NOT_CANCELLABLE` |
+| POST | `/api/bookings/{id}/refund` | 200 `REFUNDED` (или `REFUNDING`, пока сервер повторяет шаг; повтор безопасен) / 404 чужая бронь / 409 `BOOKING_NOT_REFUNDABLE` (не оплачена), `EVENT_ALREADY_STARTED`, `TICKET_ALREADY_USED` |
 
 ```json
 {"id":1,"userId":"0d7d9f24-3fe7-43e3-9fd6-f484aa55543a","eventId":4,"seatId":21,"amountMinor":15000000,"currency":"UZS","status":"CONFIRMED","expiresAt":"2026-11-22T12:42:29.046724Z","paymentId":1,"ticketId":"57394ca9-564f-4a4d-9db8-a55f99aca0c6","createdAt":"2026-11-22T12:32:29.046724Z","updatedAt":"2026-11-22T12:32:30.066521Z"}
 ```
 
 Неоплаченная бронь держит место `BOOKING_HOLD_DURATION` (по умолчанию 10 минут), затем становится `EXPIRED`.
-Отменить можно только `PENDING`-бронь, по которой ещё не началась оплата.
+Отменить можно только `PENDING`-бронь, по которой ещё не началась оплата. Одновременно у пользователя может быть
+не больше 10 неоплаченных броней одного мероприятия (одна бронь = одно место).
+
+Возврат (ADR 0011): оплаченную бронь владелец может вернуть полностью до начала мероприятия. Сервер отменяет билет
+(его QR больше не проходит: `TICKET_CANCELLED`), возвращает деньги (платёж → `REFUND_PENDING` → `REFUNDED`) и
+снова выставляет место на продажу; бронь → `REFUNDED`, `refundReason` = `USER_REQUEST`. Если шаг не удался (сервис
+недоступен), бронь остаётся `REFUNDING` и сервер доводит возврат сам. При отмене мероприятия все его брони
+закрываются автоматически (обычно в течение 30 с): неоплаченные → `CANCELLED`, оплаченные → `REFUNDED` с
+`refundReason` = `EVENT_CANCELLED`; платёж, начатый до отмены, не продаёт место и возвращается.
 
 ## Payments — `/api/payments` (нужен токен; заголовок `Idempotency-Key` обязателен)
 
 | Метод | Путь | Ответ |
 |---|---|---|
 | POST | `/api/payments` `{"bookingId":1,"cardToken":"tok_success"}` | 201 новый платёж / 200 повтор с тем же ключом |
+| GET | `/api/payments?page=0&size=20` | 200, свои платежи, новые первыми (`size` ≤ 100) |
 | GET | `/api/payments/{id}` | 200 (только свой платёж) |
 
 Сумма берётся из брони, клиент её не передаёт. Mock-провайдер: `tok_fail` — отказ (`FAILED`, `CARD_DECLINED`),
@@ -203,6 +214,7 @@
 |---|---|---|
 | GET | `/api/tickets/{ticketId}` | 200 (владелец или `ADMIN`) / 404 |
 | GET | `/api/tickets?bookingId=1` | 200 (владелец или `ADMIN`) / 404 |
+| GET | `/api/tickets?page=0&size=20` | 200, свои билеты, новые первыми (`size` ≤ 100) |
 | POST | `/api/tickets/validate` `{"qrToken":"...","eventId":4}` | организатор этого мероприятия или `ADMIN` (иначе 403 `FORBIDDEN`); 200, результат в `valid`; успешная проверка гасит билет (`USED`) |
 
 ```json
@@ -245,10 +257,14 @@ SHA-256 токена (`qr_token_hash`), поэтому дамп базы без 
 |---|---|---|
 | identity | `POST /internal/auth/token` `{clientId, clientSecret}` → `{accessToken, expiresIn}` | booking, payment, seat, ticket |
 | identity | `GET /.well-known/jwks.json` — публичные ключи | gateway, все сервисы |
-| event | `GET /internal/events/{id}` → `{id, status, startsAt, organizerId}` (любой статус, `organizerId` = `null` у мероприятий администраторов) / 404 | seat, ticket |
+| event | `GET /internal/events/{id}` → `{id, status, startsAt, organizerId}` (любой статус, `organizerId` = `null` у мероприятий администраторов) / 404 | seat, ticket, booking |
+| event | `GET /internal/events/cancelled?since=<ISO>` → `[id, ...]` (отменённые с этого момента, до 1000) | booking |
 | seat | `POST /internal/seats/{id}/hold` `{holdToken, heldUntil}` | booking |
-| seat | `POST /internal/seats/{id}/sell` `{holdToken}` | booking |
+| seat | `POST /internal/seats/{id}/sell` `{holdToken}` (409 `EVENT_NOT_BOOKABLE`, если мероприятие отменено/завершено) | booking |
 | seat | `POST /internal/seats/{id}/release` `{holdToken}` → 204 | booking |
+| seat | `POST /internal/seats/{id}/return` `{holdToken}` → 204 (проданное место снова в продаже после возврата) | booking |
 | ticket | `POST /internal/tickets` `{bookingId,userId,eventId,seatId}` → 201 / 200 | booking |
+| ticket | `POST /internal/tickets/{id}/cancel` `{bookingId}` → 200 `CANCELLED` / 409 `TICKET_ALREADY_USED` | booking |
+| payment | `POST /internal/payments/{id}/refund` `{bookingId, reason}` → 200 `REFUND_PENDING`/`REFUNDED` / 409 `PAYMENT_NOT_REFUNDABLE` | booking |
 | booking | `GET /internal/bookings/{id}` | payment |
 | booking | `POST /internal/bookings/{id}/confirm` `{paymentId}` | payment |

@@ -8,6 +8,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +20,7 @@ import uz.devlopers.common.exception.ServiceUnavailableException;
 import uz.devlopers.payment.client.BookingClient;
 import uz.devlopers.payment.client.BookingInfo;
 import uz.devlopers.payment.dto.CreatePaymentRequest;
+import uz.devlopers.payment.dto.PageResponse;
 import uz.devlopers.payment.dto.PaymentResponse;
 import uz.devlopers.payment.entity.Payment;
 import uz.devlopers.payment.entity.PaymentStatus;
@@ -36,6 +39,8 @@ import uz.devlopers.payment.repository.PaymentRepository;
  *                                          the recovery job asks the provider later
  * 6. SUCCESS: confirm the booking       -> booking says 409 (expired / taken)? refund -> REFUNDED
  * </pre>
+ * A paid booking that is refunded later (by its owner or because the event was cancelled) asks for the refund
+ * through {@link #refund} (booking-service, ADR 0011).
  */
 @Service
 public class PaymentService {
@@ -98,6 +103,40 @@ public class PaymentService {
                 .filter(payment -> payment.getUserId().equals(userId))
                 .map(paymentMapper::toResponse)
                 .orElseThrow(() -> new NotFoundException("PAYMENT_NOT_FOUND", "Payment " + id + " not found"));
+    }
+
+    /** The caller's own payments, newest first. */
+    @Transactional(readOnly = true)
+    public PageResponse<PaymentResponse> listOwn(String userId, int page, int size) {
+        PageRequest pageRequest = PageRequest.of(page, size, Sort.by("createdAt").descending().and(Sort.by("id").descending()));
+        return PageResponse.of(paymentRepository.findByUserId(userId, pageRequest), paymentMapper::toResponse);
+    }
+
+    /**
+     * booking-service refunds the paid booking {@code bookingId}: SUCCESS -> REFUND_PENDING, then the provider
+     * refund (key {@code refund-<id>}); if the provider fails, the recovery job repeats it. Idempotent: REFUND_PENDING
+     * and REFUNDED are returned as they are. 404 PAYMENT_NOT_FOUND, 409 PAYMENT_BOOKING_MISMATCH,
+     * 409 PAYMENT_NOT_REFUNDABLE (no money was taken: PENDING or FAILED).
+     */
+    public PaymentResponse refund(Long id, Long bookingId, String reason) {
+        Payment payment = paymentRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("PAYMENT_NOT_FOUND", "Payment " + id + " not found"));
+        if (!payment.getBookingId().equals(bookingId)) {
+            throw new ConflictException("PAYMENT_BOOKING_MISMATCH",
+                    "Payment " + id + " does not belong to booking " + bookingId);
+        }
+        if (payment.getStatus() == PaymentStatus.SUCCESS
+                && paymentRepository.markRefundRequested(id, reason, clock.instant()) == 1) {
+            log.info("Payment {}: booking {} is refunded ({})", id, bookingId, reason);
+            payment = paymentConfirmationService.refund(reload(id));
+        } else {
+            payment = reload(id); // a parallel request (or the recovery job) changed it first
+        }
+        if (payment.getStatus() != PaymentStatus.REFUND_PENDING && payment.getStatus() != PaymentStatus.REFUNDED) {
+            throw new ConflictException("PAYMENT_NOT_REFUNDABLE",
+                    "Payment " + id + " is " + payment.getStatus() + ", no money to refund");
+        }
+        return paymentMapper.toResponse(payment);
     }
 
     /**

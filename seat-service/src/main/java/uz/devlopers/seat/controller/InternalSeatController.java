@@ -46,6 +46,13 @@ public class InternalSeatController {
         return seatService.sell(id, request.holdToken());
     }
 
+    /** The booking was refunded: the sold seat goes back on sale. Idempotent. */
+    @PostMapping("/{id}/return")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void returnSold(@PathVariable Long id, @Valid @RequestBody SeatTokenRequest request) {
+        seatService.returnSold(id, request.holdToken());
+    }
+
     @PostMapping("/{id}/release")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void release(@PathVariable Long id, @Valid @RequestBody SeatTokenRequest request) {

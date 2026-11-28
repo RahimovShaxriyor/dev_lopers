@@ -54,6 +54,19 @@ public class Booking {
     @Column(name = "ticket_id")
     private UUID ticketId;
 
+    /** Set when a paid booking is refunded (REFUNDING / REFUNDED). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "refund_reason", length = 30)
+    private RefundReason refundReason;
+
+    /** Failed attempts of the refund steps (ticket, payment, seat). */
+    @Column(name = "refund_retry_count", nullable = false)
+    private int refundRetryCount;
+
+    /** When the refund job should try the refund steps again; null = nothing left to do. */
+    @Column(name = "refund_next_retry_at")
+    private Instant refundNextRetryAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -142,6 +155,18 @@ public class Booking {
 
     public UUID getTicketId() {
         return ticketId;
+    }
+
+    public RefundReason getRefundReason() {
+        return refundReason;
+    }
+
+    public int getRefundRetryCount() {
+        return refundRetryCount;
+    }
+
+    public Instant getRefundNextRetryAt() {
+        return refundNextRetryAt;
     }
 
     public Instant getCreatedAt() {

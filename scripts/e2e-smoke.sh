@@ -11,8 +11,9 @@
 #           are hidden from others; status transitions are checked) -> user books, pays, gets a confirmed
 #           booking and a ticket -> organizer checks the QR code (once: a second scan is refused). Plus security checks (401/403, other user's data, forged token,
 #           refresh token rotation), idempotent payment replay, declined payment releases the booking,
-#           per-user idempotency keys, cancel, 10 parallel bookings of one seat
-#           (exactly one must win) and the login rate limit.
+#           per-user idempotency keys, cancel, refund (ticket cancelled, QR refused, seat back on sale), own lists,
+#           10 parallel bookings of one seat (exactly one must win), event cancellation (unpaid bookings cancelled,
+#           paid ones refunded, the 11th unpaid seat refused) and the login rate limit.
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
@@ -66,7 +67,7 @@ echo "Gateway: $BASE_URL"
 echo "0. Users and roles"
 ALICE_EMAIL="alice-$RUN_ID@example.com"
 ALICE_ID=$(register "$ALICE_EMAIL"); pass "alice registered"
-register "bob-$RUN_ID@example.com" >/dev/null; pass "bob registered"
+BOB_ID=$(register "bob-$RUN_ID@example.com"); pass "bob registered"
 ORG_ID=$(register "organizer-$RUN_ID@example.com"); pass "organizer registered"
 ORG2_ID=$(register "organizer2-$RUN_ID@example.com"); pass "second organizer registered"
 ALICE=$(login "$ALICE_EMAIL" smoke-password-1); cp "$TMP_DIR/tokens" "$TMP_DIR/alice-tokens"
@@ -119,6 +120,10 @@ status=$(request GET "/api/events?status=DRAFT&size=100")
 expect_eq 0 "$(body | jq "[.items[] | select(.id == $DRAFT_ID)] | length")" "draft is not listed for anonymous visitors"
 status=$(request POST /api/seats "{\"eventId\":$DRAFT_ID,\"seats\":[{\"rowLabel\":\"A\",\"seatNumber\":1,\"priceMinor\":100}]}" "$ORGANIZER")
 expect_eq 201 "$status" "the organizer adds seats to own draft"
+status=$(request GET "/api/seats?eventId=$DRAFT_ID")
+expect_eq 404 "$status" "anonymous visitor does not see the draft's seats"
+status=$(request GET "/api/seats?eventId=$DRAFT_ID" "" "$ORGANIZER")
+expect_eq 1 "$(body | jq length)" "the organizer sees own draft's seats ($status)"
 status=$(request PUT "/api/events/$DRAFT_ID" "$event_body" "$ORGANIZER")
 expect_eq PUBLISHED "$(body | jq -r .status)" "draft published ($status)"
 status=$(request GET "/api/events/$DRAFT_ID")
@@ -224,6 +229,54 @@ expect_eq null "$(body | jq -r .paymentId)" "failed payment released from the bo
 status=$(request POST "/api/bookings/$DECLINED_BOOKING/cancel" "" "$BOB")
 expect_eq CANCELLED "$(body | jq -r .status)" "booking cancelled after the declined payment"
 
+echo "9c. Refund: a used ticket cannot be refunded; bob buys A-3 and gets the money back"
+status=$(request POST "/api/bookings/$BOOKING_ID/refund" "" "$BOB")
+expect_eq 404 "$status" "bob cannot refund alice's booking"
+status=$(request POST "/api/bookings/$BOOKING_ID/refund" "" "$ALICE")
+expect_eq TICKET_ALREADY_USED "$(body | jq -r .code)" "a ticket used at the entrance is not refunded ($status)"
+status=$(request GET "/api/bookings/$BOOKING_ID" "" "$ALICE")
+expect_eq CONFIRMED "$(body | jq -r .status)" "alice's booking stays CONFIRMED"
+status=$(request POST /api/bookings "{\"seatId\":$SEAT_3}" "$BOB")
+expect_eq 201 "$status" "bob books A-3"
+REFUND_BOOKING=$(body | jq -r .id)
+status=$(request POST "/api/bookings/$REFUND_BOOKING/refund" "" "$BOB")
+expect_eq BOOKING_NOT_REFUNDABLE "$(body | jq -r .code)" "an unpaid booking cannot be refunded ($status)"
+status=$(request POST /api/payments "{\"bookingId\":$REFUND_BOOKING,\"cardToken\":\"tok_success\"}" "$BOB" -H "Idempotency-Key: refund-$RUN_ID")
+expect_eq SUCCESS "$(body | jq -r .status)" "bob paid ($status)"
+REFUND_PAYMENT=$(body | jq -r .id)
+status=$(request GET "/api/bookings/$REFUND_BOOKING" "" "$BOB")
+REFUND_TICKET=$(body | jq -r .ticketId)
+status=$(request GET "/api/tickets/$REFUND_TICKET" "" "$BOB")
+REFUND_QR=$(body | jq -r .qrToken)
+status=$(request POST "/api/bookings/$REFUND_BOOKING/refund" "" "$BOB")
+expect_eq 200 "$status" "refund accepted"
+expect_eq REFUNDED "$(body | jq -r .status)" "booking status after the refund"
+expect_eq USER_REQUEST "$(body | jq -r .refundReason)" "refund reason"
+status=$(request POST "/api/bookings/$REFUND_BOOKING/refund" "" "$BOB")
+expect_eq REFUNDED "$(body | jq -r .status)" "a second refund request changes nothing ($status)"
+status=$(request GET "/api/payments/$REFUND_PAYMENT" "" "$BOB")
+expect_eq REFUNDED "$(body | jq -r .status)" "payment refunded"
+status=$(request GET "/api/tickets/$REFUND_TICKET" "" "$BOB")
+expect_eq CANCELLED "$(body | jq -r .status)" "ticket cancelled"
+status=$(request POST /api/tickets/validate "{\"qrToken\":\"$REFUND_QR\",\"eventId\":$EVENT_ID}" "$ORGANIZER")
+expect_eq TICKET_CANCELLED "$(body | jq -r .reason)" "the refunded ticket's QR is refused ($status)"
+status=$(request GET "/api/seats/$SEAT_3/availability")
+expect_eq true "$(body | jq -r .available)" "seat A-3 is on sale again"
+
+echo "9d. Own lists (paged, newest first, only own)"
+status=$(request GET "/api/bookings?size=100" "" "$BOB")
+expect_eq 200 "$status" "bob's bookings listed"
+expect_eq 0 "$(body | jq --arg bob "$BOB_ID" '[.items[] | select(.userId != $bob)] | length')" "only bob's own bookings"
+expect_eq "$REFUND_BOOKING" "$(body | jq '.items[0].id')" "newest booking first"
+status=$(request GET "/api/tickets?size=100" "" "$BOB")
+expect_eq 1 "$(body | jq "[.items[] | select(.id == \"$REFUND_TICKET\")] | length")" "bob's ticket listed ($status)"
+status=$(request GET "/api/tickets?size=100" "" "$ALICE")
+expect_eq 0 "$(body | jq "[.items[] | select(.id == \"$REFUND_TICKET\")] | length")" "alice does not see bob's ticket"
+status=$(request GET "/api/payments?size=100" "" "$BOB")
+expect_eq 1 "$(body | jq "[.items[] | select(.id == $REFUND_PAYMENT)] | length")" "bob's payment listed ($status)"
+status=$(request GET "/api/bookings?size=101" "" "$BOB")
+expect_eq 400 "$status" "page size is limited to 100"
+
 echo "10. 10 parallel bookings of seat A-2 (alice and bob, 5 each)"
 for i in $(seq 1 10); do
   token=$([[ $((i % 2)) == 0 ]] && echo "$ALICE" || echo "$BOB")
@@ -259,7 +312,55 @@ expect_eq 401 "$status" "old refresh token used again (theft)"
 status=$(request POST /api/auth/refresh "{\"refreshToken\":\"$NEW_REFRESH\"}")
 expect_eq 401 "$status" "after theft the whole token family is revoked"
 
-echo "13. Login rate limit (per IP)"
+echo "13. Event cancellation: unpaid bookings cancelled, paid ones refunded, at most 10 unpaid seats per user"
+status=$(request POST /api/events "${event_body/Smoke Test Concert/Smoke Cancelled}" "$ORGANIZER")
+expect_eq 201 "$status" "event to cancel created"
+CANCEL_EVENT=$(body | jq -r .id)
+cancel_seats=$(seq 1 12 | jq -sc 'map({rowLabel: "C", seatNumber: ., priceMinor: 5000000})')
+status=$(request POST /api/seats "{\"eventId\":$CANCEL_EVENT,\"seats\":$cancel_seats}" "$ORGANIZER")
+expect_eq 201 "$status" "12 seats created"
+CANCEL_SEATS=($(body | jq -r '.[].id'))
+for i in $(seq 0 9); do
+  status=$(request POST /api/bookings "{\"seatId\":${CANCEL_SEATS[$i]}}" "$BOB")
+  [[ "$status" == 201 ]] || fail "bob's unpaid booking $((i + 1)) ($status)"
+done
+pass "bob holds 10 unpaid seats"
+status=$(request POST /api/bookings "{\"seatId\":${CANCEL_SEATS[10]}}" "$BOB")
+expect_eq 409 "$status" "the 11th unpaid seat of one event is refused"
+expect_eq BOOKING_LIMIT_REACHED "$(body | jq -r .code)" "error code"
+BOB_PENDING=$(request GET "/api/bookings?size=1" "" "$BOB" >/dev/null; body | jq -r '.items[0].id')
+status=$(request POST /api/bookings "{\"seatId\":${CANCEL_SEATS[11]}}" "$ALICE")
+expect_eq 201 "$status" "alice books the last seat"
+PAID_BOOKING=$(body | jq -r .id)
+status=$(request POST /api/payments "{\"bookingId\":$PAID_BOOKING,\"cardToken\":\"tok_success\"}" "$ALICE" -H "Idempotency-Key: cancel-$RUN_ID")
+expect_eq SUCCESS "$(body | jq -r .status)" "alice paid ($status)"
+PAID_PAYMENT=$(body | jq -r .id)
+status=$(request GET "/api/bookings/$PAID_BOOKING" "" "$ALICE")
+PAID_TICKET=$(body | jq -r .ticketId)
+status=$(request GET "/api/tickets/$PAID_TICKET" "" "$ALICE")
+PAID_QR=$(body | jq -r .qrToken)
+status=$(request PUT "/api/events/$CANCEL_EVENT" "${event_body/\"PUBLISHED\"/\"CANCELLED\"}" "$ORGANIZER")
+expect_eq CANCELLED "$(body | jq -r .status)" "organizer cancelled the event ($status)"
+echo "   waiting for booking-service to close the bookings (job every 30 s)"
+for attempt in $(seq 1 40); do
+  request GET "/api/bookings/$PAID_BOOKING" "" "$ALICE" >/dev/null
+  [[ "$(body | jq -r .status)" == REFUNDED ]] && break
+  sleep 2
+done
+expect_eq REFUNDED "$(body | jq -r .status)" "alice's paid booking refunded"
+expect_eq EVENT_CANCELLED "$(body | jq -r .refundReason)" "refund reason"
+status=$(request GET "/api/bookings/$BOB_PENDING" "" "$BOB")
+expect_eq CANCELLED "$(body | jq -r .status)" "bob's unpaid booking cancelled"
+status=$(request GET "/api/payments/$PAID_PAYMENT" "" "$ALICE")
+expect_eq REFUNDED "$(body | jq -r .status)" "alice's money refunded"
+status=$(request GET "/api/tickets/$PAID_TICKET" "" "$ALICE")
+expect_eq CANCELLED "$(body | jq -r .status)" "alice's ticket cancelled"
+status=$(request POST /api/tickets/validate "{\"qrToken\":\"$PAID_QR\",\"eventId\":$CANCEL_EVENT}" "$ORGANIZER")
+expect_eq TICKET_CANCELLED "$(body | jq -r .reason)" "the cancelled event's ticket is refused at the entrance ($status)"
+status=$(request POST /api/bookings "{\"seatId\":${CANCEL_SEATS[0]}}" "$ALICE")
+expect_eq EVENT_NOT_BOOKABLE "$(body | jq -r .code)" "seats of a cancelled event cannot be booked ($status)"
+
+echo "14. Login rate limit (per IP)"
 for i in $(seq 1 40); do
   curl -s -o /dev/null -w '%{http_code}\n' -X POST "$BASE_URL/api/auth/login" -H 'Content-Type: application/json' \
     -d '{"email":"nobody@example.com","password":"wrong-password"}' >> "$TMP_DIR/limit"

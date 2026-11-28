@@ -34,7 +34,11 @@ export interface SeatDto {
   heldUntil: string | null;
 }
 
-export type BookingStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED';
+/** REFUNDING: a paid booking is being refunded (steps retried by the backend); REFUNDED is final. */
+export type BookingStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED' | 'REFUNDING' | 'REFUNDED';
+
+/** Why a paid booking is refunded: the owner asked for it, or the event was cancelled. */
+export type RefundReason = 'USER_REQUEST' | 'EVENT_CANCELLED';
 
 export interface BookingDto {
   id: number;
@@ -47,6 +51,9 @@ export interface BookingDto {
   expiresAt: string;
   paymentId: number | null;
   ticketId: string | null;
+  /** Set for REFUNDING / REFUNDED bookings (optional: older backends do not send it). */
+  refundReason?: RefundReason | null;
+  createdAt?: string;
 }
 
 export interface PaymentDto {

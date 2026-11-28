@@ -3,6 +3,8 @@ package uz.devlopers.ticket.service;
 import java.time.Clock;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -10,6 +12,7 @@ import uz.devlopers.common.exception.ConflictException;
 import uz.devlopers.common.exception.NotFoundException;
 import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.ticket.dto.IssueTicketRequest;
+import uz.devlopers.ticket.dto.PageResponse;
 import uz.devlopers.ticket.dto.TicketResponse;
 import uz.devlopers.ticket.dto.TicketValidationResponse;
 import uz.devlopers.ticket.dto.ValidateTicketRequest;
@@ -83,6 +86,34 @@ public class TicketService {
                 .map(ticketMapper::toResponse)
                 .orElseThrow(() -> new NotFoundException("TICKET_NOT_FOUND",
                         "Ticket for booking " + bookingId + " not found"));
+    }
+
+    /** The caller's own tickets, newest first. */
+    @Transactional(readOnly = true)
+    public PageResponse<TicketResponse> listOwn(String userId, int page, int size) {
+        PageRequest pageRequest = PageRequest.of(page, size, Sort.by("issuedAt").descending().and(Sort.by("id").descending()));
+        return PageResponse.of(ticketRepository.findByUserId(userId, pageRequest), ticketMapper::toResponse);
+    }
+
+    /**
+     * booking-service refunds the booking: VALID -> CANCELLED, so the QR is refused at the entrance
+     * (TICKET_CANCELLED). Idempotent. 409 TICKET_ALREADY_USED if it was already scanned (the person is inside),
+     * 409 TICKET_BOOKING_MISMATCH if the ticket belongs to another booking.
+     */
+    public TicketResponse cancel(UUID id, Long bookingId) {
+        Ticket ticket = ticketRepository.findById(id)
+                .orElseThrow(() -> new NotFoundException("TICKET_NOT_FOUND", "Ticket " + id + " not found"));
+        if (!ticket.getBookingId().equals(bookingId)) {
+            throw new ConflictException("TICKET_BOOKING_MISMATCH",
+                    "Ticket " + id + " does not belong to booking " + bookingId);
+        }
+        ticketRepository.cancel(id, bookingId);
+        Ticket current = ticketRepository.findById(id).orElseThrow();
+        if (current.getStatus() == TicketStatus.USED) {
+            throw new ConflictException("TICKET_ALREADY_USED",
+                    "Ticket " + id + " was already used at the entrance and cannot be cancelled");
+        }
+        return ticketMapper.toResponse(current);
     }
 
     private static boolean canSee(Ticket ticket, CurrentUser user) {

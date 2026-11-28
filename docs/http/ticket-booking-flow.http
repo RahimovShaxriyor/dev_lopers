@@ -144,6 +144,23 @@ Authorization: Bearer {{adminToken}}
 
 { "qrToken": "{{qrToken}}", "eventId": {{eventId}} }
 
+### My bookings / tickets / payments (paged, newest first, size <= 100)
+GET {{gateway}}/api/bookings?page=0&size=20
+Authorization: Bearer {{aliceToken}}
+
+###
+GET {{gateway}}/api/tickets?page=0&size=20
+Authorization: Bearer {{aliceToken}}
+
+###
+GET {{gateway}}/api/payments?page=0&size=20
+Authorization: Bearer {{aliceToken}}
+
+### Refund before the event starts: REFUNDED (ticket CANCELLED, money back, seat on sale again).
+### After the QR was scanned above it answers 409 TICKET_ALREADY_USED - skip the validate step to see the refund.
+POST {{gateway}}/api/bookings/{{bookingId}}/refund
+Authorization: Bearer {{aliceToken}}
+
 ### Log out (revokes the refresh token)
 POST {{gateway}}/api/auth/logout
 Content-Type: application/json

@@ -11,6 +11,7 @@ import java.time.Instant;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record EventSummary(Long id, String status, Instant startsAt, String organizerId) {
 
+    private static final String DRAFT = "DRAFT";
     private static final String PUBLISHED = "PUBLISHED";
     private static final String CANCELLED = "CANCELLED";
     private static final String COMPLETED = "COMPLETED";
@@ -22,6 +23,11 @@ public record EventSummary(Long id, String status, Instant startsAt, String orga
     /** Only the owner and ADMINs may add seats; an event without an owner belongs to the ADMINs. */
     public boolean isManagedBy(String userId, boolean admin) {
         return admin || (organizerId != null && organizerId.equals(userId));
+    }
+
+    /** A DRAFT (and its seats with prices) is seen only by its organizer and ADMINs; {@code viewer} may be null. */
+    public boolean isVisibleTo(String viewerId, boolean admin) {
+        return !DRAFT.equals(status) || isManagedBy(viewerId, admin);
     }
 
     public boolean isBookableAt(Instant now) {

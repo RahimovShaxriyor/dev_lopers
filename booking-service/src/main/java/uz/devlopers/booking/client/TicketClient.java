@@ -10,7 +10,7 @@ import uz.devlopers.booking.entity.Booking;
 import uz.devlopers.common.exception.DownstreamErrors;
 import uz.devlopers.common.exception.ServiceUnavailableException;
 
-/** HTTP client for ticket-service internal API. Issuing is idempotent per booking. */
+/** HTTP client for ticket-service internal API. Issuing and cancelling are idempotent per booking. */
 @Component
 public class TicketClient {
 
@@ -37,6 +37,20 @@ public class TicketClient {
                         "Empty response from ticket-service");
             }
             return ticket;
+        } catch (RestClientException e) {
+            throw DownstreamErrors.translate("ticket-service", e);
+        }
+    }
+
+    /** VALID -> CANCELLED (refund). 409 TICKET_ALREADY_USED if it was already scanned at the entrance. */
+    public void cancel(Booking booking) {
+        try {
+            restClient.post()
+                    .uri("/internal/tickets/{id}/cancel", booking.getTicketId())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("bookingId", booking.getId()))
+                    .retrieve()
+                    .toBodilessEntity();
         } catch (RestClientException e) {
             throw DownstreamErrors.translate("ticket-service", e);
         }

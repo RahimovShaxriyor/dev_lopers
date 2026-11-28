@@ -211,6 +211,61 @@ class TicketControllerIntegrationTest {
     }
 
     @Test
+    void cancelledTicketIsRefusedAtTheEntranceAndCancelIsIdempotent() throws Exception {
+        long bookingId = randomId();
+        String body = issue(bookingId, "user-1", 7, 10).andReturn().getResponse().getContentAsString();
+        String ticketId = JsonPath.read(body, "$.id");
+        String qrToken = JsonPath.read(body, "$.qrToken");
+
+        cancel(ticketId, bookingId + 1)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TICKET_BOOKING_MISMATCH"));
+        cancel(ticketId, bookingId).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+        cancel(ticketId, bookingId).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+
+        validate(qrToken, 7)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(false))
+                .andExpect(jsonPath("$.reason").value("TICKET_CANCELLED"))
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+        mockMvc.perform(post("/internal/tickets/{id}/cancel", ticketId).with(service("payment-service"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"bookingId\":" + bookingId + "}"))
+                .andExpect(status().isForbidden());
+        cancel(UUID.randomUUID().toString(), bookingId).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void usedTicketCannotBeCancelled() throws Exception {
+        long bookingId = randomId();
+        String body = issue(bookingId, "user-1", 7, 10).andReturn().getResponse().getContentAsString();
+        validate(JsonPath.read(body, "$.qrToken"), 7).andExpect(jsonPath("$.valid").value(true));
+
+        cancel(JsonPath.read(body, "$.id"), bookingId)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TICKET_ALREADY_USED"));
+    }
+
+    @Test
+    void ownTicketsAreListedNewestFirstWithPaging() throws Exception {
+        String owner = "lister-" + randomId();
+        String older = JsonPath.read(issue(randomId(), owner, 7, 1).andReturn().getResponse().getContentAsString(), "$.id");
+        Thread.sleep(5);
+        String newer = JsonPath.read(issue(randomId(), owner, 7, 2).andReturn().getResponse().getContentAsString(), "$.id");
+        issue(randomId(), "someone-else", 7, 3);
+
+        mockMvc.perform(get("/api/tickets").param("size", "1").with(user(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(newer));
+        mockMvc.perform(get("/api/tickets").param("page", "1").param("size", "1").with(user(owner)))
+                .andExpect(jsonPath("$.items[0].id").value(older));
+        mockMvc.perform(get("/api/tickets").param("size", "101").with(user(owner)))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/tickets")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void validateRequiresEventId() throws Exception {
         mockMvc.perform(post("/api/tickets/validate").with(user("staff-1", Roles.USER, Roles.ORGANIZER))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -376,6 +431,11 @@ class TicketControllerIntegrationTest {
                 {"bookingId":%d,"userId":"%s","eventId":%d,"seatId":%d}
                 """.formatted(bookingId, userId, eventId, seatId);
         return mockMvc.perform(post("/internal/tickets").with(service("booking-service")).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions cancel(String ticketId, long bookingId) throws Exception {
+        return mockMvc.perform(post("/internal/tickets/{id}/cancel", ticketId).with(service("booking-service"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"bookingId\":" + bookingId + "}"));
     }
 
     private ResultActions validate(String token, long eventId) throws Exception {

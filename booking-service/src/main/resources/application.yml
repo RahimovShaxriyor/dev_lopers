@@ -18,6 +18,11 @@ spring:
           time_zone: UTC
   flyway:
     locations: classpath:db/migration
+  task:
+    scheduling:
+      pool:
+        # expiry, refund and event-cancellation jobs make HTTP calls: one slow job must not stop the others
+        size: 3
 
 clients:
   seat-service:
@@ -27,6 +32,14 @@ clients:
   ticket-service:
     url: ${TICKET_SERVICE_URL:http://localhost:8085}
     read-timeout: PT5S
+  # refund window and cancelled events (ADR 0011)
+  event-service:
+    url: ${EVENT_SERVICE_URL:http://localhost:8081}
+    read-timeout: PT5S
+  # refund of a paid booking (payment-service calls the provider)
+  payment-service:
+    url: ${PAYMENT_SERVICE_URL:http://localhost:8084}
+    read-timeout: PT10S
   # Confirm = sell (2+10s) + ticket (2+5s) <= 19s (+7s for a new service token);
   # payment-service waits 30s for booking-service (ADR 0010)
   connect-timeout: PT2S
@@ -45,6 +58,24 @@ booking:
     # max-hold must not exceed seat.max-hold-duration (PT30M).
     window: PT15M
     max-hold: PT25M
+  # Unpaid (PENDING) bookings of one user for one event, i.e. held seats (decision D6).
+  max-pending-per-event: 10
+  refund:
+    # How often the refund job looks for refunds with steps left (ticket, payment, seat).
+    interval: PT30S
+    # Back-off of a failed step: base-delay * 2^(attempt-1), at most max-delay. Refunds are never given up;
+    # after attention-after attempts the log says NEEDS_ATTENTION booking=... once.
+    base-delay: PT30S
+    max-delay: PT30M
+    attention-after: 10
+    # The job looks at a new refund only this long after it started (longer than the request doing the steps,
+    # ~31 s at worst), so the request and the job do not run the same refund at once.
+    first-check-after: PT2M
+  event-cancellation:
+    # How often booking-service asks event-service for cancelled events and closes their bookings.
+    interval: PT30S
+    # Cancelled events older than this are not asked for any more (their bookings were closed long ago).
+    lookback: P30D
 
 security:
   jwt:

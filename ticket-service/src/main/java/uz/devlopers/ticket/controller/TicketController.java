@@ -2,6 +2,8 @@ package uz.devlopers.ticket.controller;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import uz.devlopers.common.security.CurrentUser;
+import uz.devlopers.ticket.dto.PageResponse;
 import uz.devlopers.ticket.dto.TicketResponse;
 import uz.devlopers.ticket.dto.TicketValidationResponse;
 import uz.devlopers.ticket.dto.ValidateTicketRequest;
@@ -34,7 +37,15 @@ public class TicketController {
         return ticketService.get(id, user);
     }
 
+    /** The caller's own tickets, newest first. */
     @GetMapping
+    public PageResponse<TicketResponse> list(@RequestParam(defaultValue = "0") @Min(0) @Max(10_000) int page,
+                                             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+                                             CurrentUser user) {
+        return ticketService.listOwn(user.id(), page, size);
+    }
+
+    @GetMapping(params = "bookingId")
     public TicketResponse getByBooking(@RequestParam @Positive Long bookingId, CurrentUser user) {
         return ticketService.getByBooking(bookingId, user);
     }

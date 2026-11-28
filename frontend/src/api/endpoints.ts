@@ -17,7 +17,7 @@ export const api = {
   me: () => request<UserDto>('/users/me'),
 
   /* ---------- catalogue (open without login) ---------- */
-  /** The 100 nearest published events (the list is small; paging comes with stage 4). */
+  /** The 100 nearest published events (the catalogue page shows one page). */
   events: (signal?: AbortSignal) =>
     request<Page<EventDto>>('/events?status=PUBLISHED&page=0&size=100', { auth: false, ...(signal ? { signal } : {}) }),
   event: (id: number) => request<EventDto>(`/events/${id}`, { auth: false }),
@@ -27,6 +27,10 @@ export const api = {
   createBooking: (seatId: number) => request<BookingDto>('/bookings', { method: 'POST', body: { seatId } }),
   booking: (id: number) => request<BookingDto>(`/bookings/${id}`),
   cancelBooking: (id: number) => request<BookingDto>(`/bookings/${id}/cancel`, { method: 'POST' }),
+  /** Full refund of a paid booking before the event starts: REFUNDED, or REFUNDING while the backend retries. */
+  refundBooking: (id: number) => request<BookingDto>(`/bookings/${id}/refund`, { method: 'POST' }),
+  /** Own bookings, newest first (size at most 100). */
+  myBookings: (page = 0, size = 20) => request<Page<BookingDto>>(`/bookings?page=${page}&size=${size}`),
 
   /** The same Idempotency-Key always returns the same payment, so a retry never charges twice. */
   pay: (bookingId: number, cardToken: string, idempotencyKey: string) =>
@@ -36,5 +40,10 @@ export const api = {
       headers: { 'Idempotency-Key': idempotencyKey },
     }),
 
+  /** Own payments, newest first (size at most 100). */
+  myPayments: (page = 0, size = 20) => request<Page<PaymentDto>>(`/payments?page=${page}&size=${size}`),
+
   ticket: (id: string) => request<TicketDto>(`/tickets/${id}`),
+  /** Own tickets, newest first (size at most 100). */
+  myTickets: (page = 0, size = 20) => request<Page<TicketDto>>(`/tickets?page=${page}&size=${size}`),
 };

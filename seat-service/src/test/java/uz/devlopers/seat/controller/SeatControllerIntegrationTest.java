@@ -209,6 +209,104 @@ class SeatControllerIntegrationTest {
     }
 
     @Test
+    void cancelledEventStopsPaymentsInFlightAndRefundReturnsTheSeat() throws Exception {
+        long extendSeat = createSeat("K", 1, 100);
+        long sellSeat = createSeat("K", 2, 100);
+        UUID extendToken = UUID.randomUUID();
+        UUID sellToken = UUID.randomUUID();
+        Instant until = Instant.now().plus(5, ChronoUnit.MINUTES);
+        hold(extendSeat, extendToken, until).andExpect(status().isOk());
+        hold(sellSeat, sellToken, until).andExpect(status().isOk());
+
+        when(eventClient.getEvent(eventId)).thenReturn(new EventSummary(eventId, "CANCELLED",
+                Instant.now().plus(1, ChronoUnit.DAYS), "organizer-1"));
+        // a payment that starts or charges after the cancellation can neither keep nor buy the seat
+        extend(extendSeat, extendToken, until.plus(5, ChronoUnit.MINUTES))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EVENT_NOT_BOOKABLE"));
+        tokenCall(sellSeat, "sell", sellToken)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EVENT_NOT_BOOKABLE"));
+        mockMvc.perform(get("/api/seats/{id}", sellSeat)).andExpect(jsonPath("$.status").value("HELD"));
+    }
+
+    @Test
+    void retryOfASaleThatHappenedBeforeTheCancellationIsAnsweredAsBefore() throws Exception {
+        long seatId = createSeat("K", 3, 100);
+        UUID token = UUID.randomUUID();
+        hold(seatId, token, Instant.now().plus(5, ChronoUnit.MINUTES)).andExpect(status().isOk());
+        tokenCall(seatId, "sell", token).andExpect(status().isOk());
+
+        when(eventClient.getEvent(eventId)).thenReturn(new EventSummary(eventId, "CANCELLED",
+                Instant.now().plus(1, ChronoUnit.DAYS), "organizer-1"));
+        tokenCall(seatId, "sell", token).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SOLD"));
+        tokenCall(seatId, "sell", UUID.randomUUID()).andExpect(status().isConflict());
+    }
+
+    @Test
+    void refundedSeatGoesBackOnSaleOnlyForItsBuyerAndOnlyOnce() throws Exception {
+        long seatId = createSeat("L", 1, 100);
+        UUID buyer = UUID.randomUUID();
+        hold(seatId, buyer, Instant.now().plus(5, ChronoUnit.MINUTES)).andExpect(status().isOk());
+        tokenCall(seatId, "sell", buyer).andExpect(status().isOk());
+
+        tokenCall(seatId, "return", UUID.randomUUID()).andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/seats/{id}", seatId)).andExpect(jsonPath("$.status").value("SOLD"));
+
+        tokenCall(seatId, "return", buyer).andExpect(status().isNoContent());
+        tokenCall(seatId, "return", buyer).andExpect(status().isNoContent()); // idempotent
+        mockMvc.perform(get("/api/seats/{id}", seatId)).andExpect(jsonPath("$.status").value("AVAILABLE"));
+        mockMvc.perform(post("/internal/seats/{id}/return", seatId).with(service("payment-service"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"holdToken\":\"" + buyer + "\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void seatsOfADraftAreHiddenFromEverybodyButItsOrganizerAndAdmins() throws Exception {
+        long seatId = createSeat("M", 1, 7_000_000);
+        when(eventClient.getEvent(eventId)).thenReturn(new EventSummary(eventId, "DRAFT",
+                Instant.now().plus(3, ChronoUnit.DAYS), "organizer-1"));
+        String event = String.valueOf(eventId);
+
+        mockMvc.perform(get("/api/seats").param("eventId", event))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("EVENT_NOT_FOUND"));
+        mockMvc.perform(get("/api/seats/{id}", seatId)).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/seats/{id}/availability", seatId)).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/seats").param("eventId", event)
+                        .with(user("organizer-2", Roles.USER, Roles.ORGANIZER)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/seats").param("eventId", event).with(user("organizer-1", Roles.USER, Roles.ORGANIZER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].priceMinor").value(7_000_000));
+        mockMvc.perform(get("/api/seats").param("eventId", event).with(user("admin-1", Roles.USER, Roles.ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void anEventHasABoundedNumberOfSeats() throws Exception {
+        StringBuilder seats = new StringBuilder();
+        for (int i = 1; i <= 500; i++) {
+            seats.append(i == 1 ? "" : ",").append("{\"rowLabel\":\"R\",\"seatNumber\":").append(i)
+                    .append(",\"priceMinor\":100}");
+        }
+        // the limit is 5000: ten full requests fit, the eleventh does not
+        for (int batch = 0; batch < 10; batch++) {
+            String body = "{\"eventId\":" + eventId + ",\"seats\":["
+                    + seats.toString().replace("\"R\"", "\"R" + batch + "\"") + "]}";
+            mockMvc.perform(post("/api/seats").with(user("organizer-1", Roles.USER, Roles.ORGANIZER))
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isCreated());
+        }
+        createSeatRequest("X", 1, 100)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SEAT_LIMIT_REACHED"));
+        mockMvc.perform(get("/api/seats").param("eventId", String.valueOf(eventId)))
+                .andExpect(jsonPath("$.length()").value(5000));
+    }
+
+    @Test
     void holdTimeMustBeInTheFuture() throws Exception {
         long seatId = createSeat("F", 1, 100);
         hold(seatId, UUID.randomUUID(), Instant.now().minus(1, ChronoUnit.MINUTES))

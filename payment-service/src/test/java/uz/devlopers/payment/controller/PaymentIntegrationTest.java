@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static uz.devlopers.common.security.TestJwts.service;
 import static uz.devlopers.common.security.TestJwts.user;
 
 import com.jayway.jsonpath.JsonPath;
@@ -447,6 +448,78 @@ class PaymentIntegrationTest {
     }
 
     @Test
+    void bookingServiceRefundsAPaidBookingOnceAndIdempotently() throws Exception {
+        String body = pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long paymentId = ((Number) JsonPath.read(body, "$.id")).longValue();
+
+        refund(paymentId, bookingId + 1)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAYMENT_BOOKING_MISMATCH"));
+        refund(paymentId, bookingId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REFUNDED"))
+                .andExpect(jsonPath("$.failureReason").value("USER_REQUEST"));
+        refund(paymentId, bookingId).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REFUNDED"));
+        verify(paymentProvider, times(1)).refund(anyString(), eq(15_000_000L), eq("UZS"),
+                eq(PaymentProvider.refundKey(paymentId)));
+        mockMvc.perform(post("/internal/payments/{id}/refund", paymentId).with(service("seat-service"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"bookingId\":%d,\"reason\":\"USER_REQUEST\"}".formatted(bookingId)))
+                .andExpect(status().isForbidden());
+        refund(987_654_321L, bookingId).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void refundOfAPaidBookingThatFailsAtTheProviderIsRetriedByTheJob() throws Exception {
+        String body = pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long paymentId = ((Number) JsonPath.read(body, "$.id")).longValue();
+        doThrow(new IllegalStateException("provider down")).when(paymentProvider)
+                .refund(anyString(), anyLong(), anyString(), anyString());
+
+        refund(paymentId, bookingId).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REFUND_PENDING"));
+
+        doCallRealMethod().when(paymentProvider).refund(anyString(), anyLong(), anyString(), anyString());
+        runRecoveryJob();
+        assertThat(payment(paymentId).getStatus()).isEqualTo(PaymentStatus.REFUNDED);
+    }
+
+    @Test
+    void paymentWithoutMoneyCannotBeRefunded() throws Exception {
+        String body = pay(UUID.randomUUID().toString(), USER, bookingId, "tok_fail")
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long paymentId = ((Number) JsonPath.read(body, "$.id")).longValue();
+
+        refund(paymentId, bookingId)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PAYMENT_NOT_REFUNDABLE"));
+    }
+
+    @Test
+    void ownPaymentsAreListedNewestFirstWithPaging() throws Exception {
+        String owner = "payer-" + UUID.randomUUID();
+        long otherBooking = bookingId + 1;
+        when(bookingClient.getBooking(otherBooking)).thenReturn(new BookingInfo(otherBooking, owner, 100L, "UZS",
+                "PENDING"));
+        when(bookingClient.getBooking(bookingId)).thenReturn(new BookingInfo(bookingId, owner, 100L, "UZS",
+                "PENDING"));
+        pay(UUID.randomUUID().toString(), owner, bookingId, "tok_fail").andExpect(status().isCreated());
+        Thread.sleep(5);
+        pay(UUID.randomUUID().toString(), owner, otherBooking, "tok_success").andExpect(status().isCreated());
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success").andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/payments").param("size", "1").with(user(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.items[0].bookingId").value(otherBooking));
+        mockMvc.perform(get("/api/payments").param("page", "1").param("size", "1").with(user(owner)))
+                .andExpect(jsonPath("$.items[0].bookingId").value(bookingId))
+                .andExpect(jsonPath("$.items[0].status").value("FAILED"));
+        mockMvc.perform(get("/api/payments").param("size", "0").with(user(owner))).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void cannotPayForSomeoneElsesBooking() throws Exception {
         pay(UUID.randomUUID().toString(), "intruder", bookingId, "tok_success")
                 .andExpect(status().isNotFound())
@@ -511,6 +584,12 @@ class PaymentIntegrationTest {
         return paymentRepository.findAll().stream()
                 .filter(p -> p.getBookingId().equals(bookingId))
                 .findFirst().orElseThrow().getId();
+    }
+
+    private ResultActions refund(long paymentId, long booking) throws Exception {
+        return mockMvc.perform(post("/internal/payments/{id}/refund", paymentId).with(service("booking-service"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"bookingId\":%d,\"reason\":\"USER_REQUEST\"}".formatted(booking)));
     }
 
     private ResultActions pay(String key, String user, long booking, String cardToken) throws Exception {

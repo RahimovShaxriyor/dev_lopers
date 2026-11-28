@@ -6,12 +6,15 @@ import java.time.Instant;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import uz.devlopers.booking.client.SeatClient;
 import uz.devlopers.booking.client.SeatHold;
 import uz.devlopers.booking.dto.BookingResponse;
+import uz.devlopers.booking.dto.PageResponse;
 import uz.devlopers.booking.entity.Booking;
 import uz.devlopers.booking.entity.BookingStatus;
 import uz.devlopers.booking.mapper.BookingMapper;
@@ -23,10 +26,11 @@ import uz.devlopers.common.exception.ServiceUnavailableException;
 /**
  * Booking lifecycle except confirmation (see {@link BookingConfirmationService}):
  * <pre>
- * create  : seat-service hold  -> save PENDING booking
+ * create  : seat-service hold  -> limit check (user + event) -> save PENDING booking
  * cancel  : CANCELLED -> seat-service release
  * expire  : (job) EXPIRED -> seat-service release
  * </pre>
+ * Refunds and cancelled events: {@link BookingRefundService}.
  * HTTP calls are never made inside a database transaction.
  */
 @Service
@@ -38,19 +42,22 @@ public class BookingService {
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
     private final Duration holdDuration;
+    private final int maxPendingPerEvent;
 
     public BookingService(BookingRepository bookingRepository,
                           BookingMapper bookingMapper,
                           SeatClient seatClient,
                           TransactionTemplate transactionTemplate,
                           Clock clock,
-                          @Value("${booking.hold-duration:PT10M}") Duration holdDuration) {
+                          @Value("${booking.hold-duration:PT10M}") Duration holdDuration,
+                          @Value("${booking.max-pending-per-event:10}") int maxPendingPerEvent) {
         this.bookingRepository = bookingRepository;
         this.bookingMapper = bookingMapper;
         this.seatClient = seatClient;
         this.transactionTemplate = transactionTemplate;
         this.clock = clock;
         this.holdDuration = holdDuration;
+        this.maxPendingPerEvent = maxPendingPerEvent;
     }
 
     public BookingResponse create(String userId, Long seatId) {
@@ -66,9 +73,11 @@ public class BookingService {
             throw e;
         }
 
-        // 2. Save the booking. If saving fails, give the seat back.
+        // 2. Check the limit and save the booking in one transaction. If either fails, give the seat back.
+        //    The event is known only from the hold (one seat per booking), so the limit is checked after it.
         try {
             Booking saved = transactionTemplate.execute(status -> {
+                checkPendingLimit(userId, hold.eventId(), now);
                 bookingRepository.expireStaleForSeat(seatId, now);
                 return bookingRepository.saveAndFlush(newBooking(userId, hold, now));
             });
@@ -80,6 +89,13 @@ public class BookingService {
             seatClient.releaseQuietly(seatId, holdToken);
             throw e;
         }
+    }
+
+    /** The caller's own bookings, newest first. */
+    @Transactional(readOnly = true)
+    public PageResponse<BookingResponse> listOwn(String userId, int page, int size) {
+        PageRequest pageRequest = PageRequest.of(page, size, Sort.by("createdAt").descending().and(Sort.by("id").descending()));
+        return PageResponse.of(bookingRepository.findByUserId(userId, pageRequest), bookingMapper::toResponse);
     }
 
     /** Public read: a user can see only own bookings (others get 404, not 403, to hide existence). */
@@ -131,6 +147,19 @@ public class BookingService {
         }
         seatClient.releaseQuietly(booking.getSeatId(), booking.getHoldToken());
         return true;
+    }
+
+    /**
+     * At most {@code booking.max-pending-per-event} unpaid bookings (held seats) per user and event (decision D6),
+     * so one account cannot hold a whole hall. Runs inside the saving transaction under an advisory lock on
+     * (user, event): parallel requests of the same user are counted one after another.
+     */
+    private void checkPendingLimit(String userId, Long eventId, Instant now) {
+        bookingRepository.lockUserEvent(userId + ":" + eventId);
+        if (bookingRepository.countActivePending(userId, eventId, now) >= maxPendingPerEvent) {
+            throw new ConflictException("BOOKING_LIMIT_REACHED",
+                    "At most " + maxPendingPerEvent + " unpaid bookings per event: pay or cancel one first");
+        }
     }
 
     private Booking newBooking(String userId, SeatHold hold, Instant now) {

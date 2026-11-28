@@ -42,8 +42,8 @@ sequenceDiagram
   получает 401, а `/internal/**` без сервисного токена — 401/403.
 - **Кто вызывает `/internal/**`:** сервисный токен содержит `sub = service:<clientId>`. Каждый сервис пускает к своим
   внутренним путям только нужные сервисы (`ServiceSecurity.serviceClients(...)`, ADR 0010), остальным — 403:
-  `/internal/bookings/**` — payment-service; `/internal/seats/**`, `/internal/tickets/**` — booking-service;
-  `/internal/events/**` — seat-service, ticket-service.
+  `/internal/bookings/**` — payment-service; `/internal/seats/**`, `/internal/tickets/**`, `/internal/payments/**` —
+  booking-service; `/internal/events/**` — seat-service, ticket-service, booking-service (ADR 0011).
 - **Rate limiting:** Redis, token bucket.
   - `/api/auth/**` — по IP;
   - остальные `/api/**` — по IP, до проверки токена;

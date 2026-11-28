@@ -1,6 +1,8 @@
 package uz.devlopers.event.repository;
 
 import java.time.Instant;
+import java.util.List;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -26,6 +28,19 @@ public interface EventRepository extends JpaRepository<Event, Long> {
             where e.status <> uz.devlopers.event.entity.EventStatus.DRAFT or e.organizerId = :organizerId
             """)
     Page<Event> findVisibleTo(@Param("organizerId") String organizerId, Pageable pageable);
+
+    /**
+     * Events cancelled at or after {@code since}. A CANCELLED event is final and never changes again, so its
+     * {@code updatedAt} is the moment of the cancellation. Newest first: with more than {@code limit} cancellations the
+     * oldest ones (already handled by earlier calls) are left out, never the new ones.
+     */
+    @Query("""
+            select e.id from Event e
+            where e.status = uz.devlopers.event.entity.EventStatus.CANCELLED
+              and e.updatedAt >= :since
+            order by e.updatedAt desc, e.id desc
+            """)
+    List<Long> findCancelledIdsSince(@Param("since") Instant since, Limit limit);
 
     /** Marks PUBLISHED events that started before {@code startedBefore} as COMPLETED. Returns the count. */
     @Transactional

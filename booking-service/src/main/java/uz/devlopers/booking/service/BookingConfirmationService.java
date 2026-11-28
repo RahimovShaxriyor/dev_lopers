@@ -36,11 +36,15 @@ import uz.devlopers.common.exception.ServiceUnavailableException;
  *   3. issue ticket    -> booking CONFIRMED
  * </pre>
  * Safe to retry with the same paymentId: seat sell and ticket issue are idempotent on the other side.
+ * If the event was cancelled meanwhile, seat-service refuses to extend or sell (409 EVENT_NOT_BOOKABLE): the booking is
+ * cancelled, its seat released, and the 409 makes payment-service skip the charge (start, when the hold is extended -
+ * almost always) or refund it (confirm).
  */
 @Service
 public class BookingConfirmationService {
 
     private static final Logger log = LoggerFactory.getLogger(BookingConfirmationService.class);
+    private static final String EVENT_NOT_BOOKABLE = "EVENT_NOT_BOOKABLE";
 
     private final BookingRepository bookingRepository;
     private final BookingMapper bookingMapper;
@@ -91,6 +95,12 @@ public class BookingConfirmationService {
             try {
                 seatClient.extendHold(booking.getSeatId(), booking.getHoldToken(), payUntil);
             } catch (ConflictException | NotFoundException e) {
+                if (EVENT_NOT_BOOKABLE.equals(e.getCode())) {
+                    if (bookingRepository.cancel(id, now) == 1) {
+                        seatClient.releaseQuietly(booking.getSeatId(), booking.getHoldToken());
+                    }
+                    throw eventClosed(booking);
+                }
                 bookingRepository.expireAfterLostHold(id, now);
                 throw new ConflictException("BOOKING_EXPIRED",
                         "Booking " + id + " expired: the seat is no longer held (" + e.getCode() + ")");
@@ -173,6 +183,12 @@ public class BookingConfirmationService {
         try {
             seatClient.sell(booking.getSeatId(), booking.getHoldToken());
         } catch (ConflictException e) {
+            if (EVENT_NOT_BOOKABLE.equals(e.getCode())) {
+                if (bookingRepository.cancelForClosedEvent(booking.getId(), paymentId, clock.instant()) == 1) {
+                    seatClient.releaseQuietly(booking.getSeatId(), booking.getHoldToken());
+                }
+                throw eventClosed(booking);
+            }
             bookingRepository.expireAfterLostSeat(booking.getId(), paymentId, clock.instant());
             throw new ConflictException("BOOKING_EXPIRED",
                     "Booking " + booking.getId() + " expired: the seat is no longer held (" + e.getCode() + ")");
@@ -210,6 +226,11 @@ public class BookingConfirmationService {
             return new ConflictException("BOOKING_EXPIRED", "Booking " + booking.getId() + " has expired");
         }
         return new ConflictException("BOOKING_NOT_PENDING", "Booking " + booking.getId() + " is " + booking.getStatus());
+    }
+
+    private static ConflictException eventClosed(Booking booking) {
+        return new ConflictException(EVENT_NOT_BOOKABLE,
+                "Booking " + booking.getId() + " was cancelled: event " + booking.getEventId() + " is no longer open");
     }
 
     private static ConflictException expired(Booking booking) {

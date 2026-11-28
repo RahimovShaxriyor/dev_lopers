@@ -70,6 +70,20 @@ public class SeatClient {
         }
     }
 
+    /** A refunded booking gives its sold seat back (same token). Idempotent. */
+    public void returnSold(Long seatId, UUID holdToken) {
+        try {
+            restClient.post()
+                    .uri("/internal/seats/{id}/return", seatId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("holdToken", holdToken))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            throw DownstreamErrors.translate(SERVICE, e);
+        }
+    }
+
     /**
      * Best effort: if seat-service is down the hold simply expires there by time,
      * so a failure here must not break the caller.

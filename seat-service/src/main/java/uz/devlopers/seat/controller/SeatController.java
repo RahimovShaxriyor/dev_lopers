@@ -5,6 +5,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import java.util.List;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -38,19 +40,29 @@ public class SeatController {
         return seatService.createSeats(request, user);
     }
 
+    /**
+     * All seats of an event (at most {@code seat.max-seats-per-event}, 5000), open to everybody. Seats of a DRAFT
+     * event are shown only to its organizer and ADMINs; for anybody else the event answers 404.
+     */
     @GetMapping
     public List<SeatResponse> list(@RequestParam @Positive Long eventId,
-                                   @RequestParam(defaultValue = "false") boolean availableOnly) {
-        return seatService.listSeats(eventId, availableOnly);
+                                   @RequestParam(defaultValue = "false") boolean availableOnly,
+                                   @AuthenticationPrincipal Jwt jwt) {
+        return seatService.listSeats(eventId, availableOnly, viewer(jwt));
     }
 
     @GetMapping("/{id}")
-    public SeatResponse get(@PathVariable Long id) {
-        return seatService.getSeat(id);
+    public SeatResponse get(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        return seatService.getSeat(id, viewer(jwt));
     }
 
     @GetMapping("/{id}/availability")
-    public SeatAvailabilityResponse availability(@PathVariable Long id) {
-        return seatService.getAvailability(id);
+    public SeatAvailabilityResponse availability(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        return seatService.getAvailability(id, viewer(jwt));
+    }
+
+    /** Reading is open, so the caller may be anonymous ({@code null}). */
+    private static CurrentUser viewer(Jwt jwt) {
+        return jwt == null ? null : CurrentUser.from(jwt);
     }
 }

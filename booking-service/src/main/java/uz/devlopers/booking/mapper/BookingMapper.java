@@ -20,6 +20,7 @@ public class BookingMapper {
                 booking.getExpiresAt(),
                 booking.getPaymentId(),
                 booking.getTicketId(),
+                booking.getRefundReason(),
                 booking.getCreatedAt(),
                 booking.getUpdatedAt());
     }

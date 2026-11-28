@@ -54,7 +54,7 @@ class SeatServiceTest {
     @BeforeEach
     void setUp() {
         seatService = new SeatService(seatRepository, new SeatMapper(), eventClient,
-                Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofMinutes(30), Duration.ofSeconds(30));
+                Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofMinutes(30), Duration.ofSeconds(30), 5000);
     }
 
     @Test

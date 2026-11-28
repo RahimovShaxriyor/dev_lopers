@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,25 +41,29 @@ public class SeatService {
     private final Clock clock;
     private final Duration maxHoldDuration;
     private final Duration holdGrace;
+    private final int maxSeatsPerEvent;
 
     public SeatService(SeatRepository seatRepository,
                        SeatMapper seatMapper,
                        EventClient eventClient,
                        Clock clock,
                        @Value("${seat.max-hold-duration:PT30M}") Duration maxHoldDuration,
-                       @Value("${seat.hold-grace:PT30S}") Duration holdGrace) {
+                       @Value("${seat.hold-grace:PT30S}") Duration holdGrace,
+                       @Value("${seat.max-seats-per-event:5000}") int maxSeatsPerEvent) {
         this.seatRepository = seatRepository;
         this.seatMapper = seatMapper;
         this.eventClient = eventClient;
         this.clock = clock;
         this.maxHoldDuration = maxHoldDuration;
         this.holdGrace = holdGrace;
+        this.maxSeatsPerEvent = maxSeatsPerEvent;
     }
 
     /**
      * Adds seats to an event of {@code user} (any event for an ADMIN). Another organizer's event answers
-     * 404, as if it did not exist. Not @Transactional on purpose: the HTTP call to event-service must not
-     * keep a DB connection open.
+     * 404, as if it did not exist. An event has at most {@code seat.max-seats-per-event} seats (409
+     * SEAT_LIMIT_REACHED), so the seat list of an event stays bounded. Not @Transactional on purpose: the HTTP
+     * call to event-service must not keep a DB connection open.
      */
     public List<SeatResponse> createSeats(CreateSeatsRequest request, CurrentUser user) {
         EventSummary event = eventClient.getEvent(request.eventId());
@@ -69,6 +74,12 @@ public class SeatService {
             throw new ConflictException("EVENT_NOT_OPEN", "Event " + event.id() + " is " + event.status());
         }
         rejectDuplicatesInRequest(request.seats());
+        if (seatRepository.countByEventId(request.eventId()) + request.seats().size() > maxSeatsPerEvent) {
+            // two parallel requests of the same organizer may pass this check together; the list limit below
+            // still holds, and the organizer sees the overflow in the seat count
+            throw new ConflictException("SEAT_LIMIT_REACHED",
+                    "An event can have at most " + maxSeatsPerEvent + " seats");
+        }
 
         Instant now = clock.instant();
         String currency = request.currency() != null ? request.currency() : DEFAULT_CURRENCY;
@@ -95,23 +106,29 @@ public class SeatService {
         }
     }
 
-    @Transactional(readOnly = true)
-    public List<SeatResponse> listSeats(Long eventId, boolean availableOnly) {
+    /**
+     * Seats of an event that {@code viewer} may see (null = anonymous): a DRAFT only for its organizer and ADMINs,
+     * otherwise 404 EVENT_NOT_FOUND. Not @Transactional: the event-service call must not hold a DB connection.
+     */
+    public List<SeatResponse> listSeats(Long eventId, boolean availableOnly, CurrentUser viewer) {
+        checkVisible(eventId, viewer);
         Instant expiredBefore = expiredBefore();
+        Limit limit = Limit.of(maxSeatsPerEvent);
         List<Seat> seats = availableOnly
-                ? seatRepository.findAvailable(eventId, expiredBefore)
-                : seatRepository.findByEventIdOrderByRowLabelAscSeatNumberAsc(eventId);
+                ? seatRepository.findAvailable(eventId, expiredBefore, limit)
+                : seatRepository.findByEventIdOrderByRowLabelAscSeatNumberAsc(eventId, limit);
         return seats.stream().map(seat -> seatMapper.toResponse(seat, expiredBefore)).toList();
     }
 
-    @Transactional(readOnly = true)
-    public SeatResponse getSeat(Long seatId) {
-        return seatMapper.toResponse(findSeat(seatId), expiredBefore());
+    public SeatResponse getSeat(Long seatId, CurrentUser viewer) {
+        Seat seat = findSeat(seatId);
+        checkVisible(seat.getEventId(), viewer);
+        return seatMapper.toResponse(seat, expiredBefore());
     }
 
-    @Transactional(readOnly = true)
-    public SeatAvailabilityResponse getAvailability(Long seatId) {
+    public SeatAvailabilityResponse getAvailability(Long seatId, CurrentUser viewer) {
         Seat seat = findSeat(seatId);
+        checkVisible(seat.getEventId(), viewer);
         SeatResponse view = seatMapper.toResponse(seat, expiredBefore());
         return new SeatAvailabilityResponse(seat.getId(), seat.getEventId(),
                 view.status() == SeatStatus.AVAILABLE, view.status());
@@ -145,7 +162,7 @@ public class SeatService {
     public SeatHoldResponse extendHold(Long seatId, HoldSeatRequest request) {
         Instant now = clock.instant();
         checkHoldTime(request, now);
-        findSeat(seatId);
+        checkEventStillOpen(findSeat(seatId));
         int updated = seatRepository.extendHold(seatId, request.holdToken(), request.heldUntil(), now.minus(holdGrace), now);
         if (updated == 0) {
             throw new ConflictException("SEAT_HOLD_MISMATCH", "Seat " + seatId + " is not held with the given token");
@@ -153,8 +170,17 @@ public class SeatService {
         return seatMapper.toHoldResponse(findSeat(seatId));
     }
 
+    /**
+     * Sells the seat held by {@code holdToken}. 409 EVENT_NOT_BOOKABLE if the event was cancelled or is over
+     * meanwhile (booking-service then cancels the booking and payment-service refunds the charge). A retry of a sale
+     * that already happened is answered as before: the booking is then refunded with the other paid bookings.
+     */
     public SeatResponse sell(Long seatId, UUID holdToken) {
-        findSeat(seatId);
+        Seat seat = findSeat(seatId);
+        if (seat.getStatus() == SeatStatus.SOLD && holdToken.equals(seat.getHoldToken())) {
+            return seatMapper.toResponse(seat, expiredBefore());
+        }
+        checkEventStillOpen(seat);
         int updated = seatRepository.sell(seatId, holdToken, clock.instant());
         if (updated == 0) {
             throw new ConflictException("SEAT_HOLD_MISMATCH",
@@ -169,9 +195,36 @@ public class SeatService {
         seatRepository.release(seatId, holdToken, clock.instant());
     }
 
+    /** A refunded booking gives its sold seat back. Idempotent: does nothing if the token no longer owns it. */
+    public void returnSold(Long seatId, UUID holdToken) {
+        findSeat(seatId);
+        seatRepository.returnSold(seatId, holdToken, clock.instant());
+    }
+
     /** Background cleanup of holds whose time (plus grace) is over. */
     public int releaseExpiredHolds() {
         return seatRepository.releaseExpiredHolds(expiredBefore(), clock.instant());
+    }
+
+    /** 404 EVENT_NOT_FOUND for a DRAFT that {@code viewer} does not manage (or an unknown event). */
+    private void checkVisible(Long eventId, CurrentUser viewer) {
+        EventSummary event = eventClient.getEvent(eventId);
+        boolean visible = viewer == null ? event.isVisibleTo(null, false) : event.isVisibleTo(viewer.id(), viewer.isAdmin());
+        if (!visible) {
+            throw new NotFoundException("EVENT_NOT_FOUND", "Event " + eventId + " not found");
+        }
+    }
+
+    /**
+     * A held seat may be kept or sold only while its event is not CANCELLED or COMPLETED. The start time is not
+     * checked: a payment that started right before the start may still finish.
+     */
+    private void checkEventStillOpen(Seat seat) {
+        EventSummary event = eventClient.getEvent(seat.getEventId());
+        if (event.isFinal()) {
+            throw new ConflictException("EVENT_NOT_BOOKABLE",
+                    "Event " + event.id() + " is " + event.status() + ", the seat cannot be sold");
+        }
     }
 
     private void checkHoldTime(HoldSeatRequest request, Instant now) {

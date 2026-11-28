@@ -236,6 +236,32 @@ class EventControllerIntegrationTest {
     }
 
     @Test
+    void bookingServiceListsEventsCancelledSinceAMoment() throws Exception {
+        Instant before = Instant.now().minusSeconds(1);
+        long cancelled = createEvent(ORGANIZER, "PUBLISHED");
+        long stillOpen = createEvent(ORGANIZER, "PUBLISHED");
+        update(ORGANIZER, cancelled, FUTURE, "CANCELLED").andExpect(status().isOk());
+
+        String ids = mockMvc.perform(get("/internal/events/cancelled").param("since", before.toString())
+                        .with(service("booking-service")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(JsonPath.<java.util.List<Number>>read(ids, "$").stream().map(Number::longValue).toList())
+                .contains(cancelled)
+                .doesNotContain(stillOpen);
+        mockMvc.perform(get("/internal/events/cancelled").param("since", Instant.now().plusSeconds(60).toString())
+                        .with(service("booking-service")))
+                .andExpect(jsonPath("$.length()").value(0));
+        // booking-service also reads one event (refund window)
+        mockMvc.perform(get("/internal/events/{id}", cancelled).with(service("booking-service")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+        mockMvc.perform(get("/internal/events/cancelled").param("since", before.toString())
+                        .with(service("payment-service")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void newEventStartsAsDraftOrPublished() throws Exception {
         for (String status : new String[] {"CANCELLED", "COMPLETED"}) {
             mockMvc.perform(post("/api/events").with(ORGANIZER).contentType(MediaType.APPLICATION_JSON)
