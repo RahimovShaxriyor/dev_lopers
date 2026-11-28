@@ -1,3 +1,4 @@
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { EventDto, SeatDto } from '../api/types';
 import { useAuth } from '../auth/context';
@@ -40,6 +41,36 @@ function Picker({ event, seats, reload }: { event: EventDto; seats: SeatDto[]; r
   const selection = useSeatSelection(event.id, seats);
   const rows = groupByRow(seats);
   const tiers = priceTiers(seats);
+  const [focusedId, setFocusedId] = useState<number | null>(null);
+  const seatButtons = useRef(new Map<number, HTMLButtonElement>());
+  const selectable = (seat: SeatDto) => seat.status === 'AVAILABLE' || selection.isSelected(seat);
+  const activeId = seats.find((seat) => seat.id === focusedId && selectable(seat))?.id
+    ?? rows.flatMap(([, row]) => row).find(selectable)?.id;
+  const moveFocus = (keyEvent: KeyboardEvent<HTMLButtonElement>, seat: SeatDto) => {
+    const rowIndex = rows.findIndex(([label]) => label === seat.rowLabel);
+    let target: SeatDto | undefined;
+    const row = rows[rowIndex]?.[1].filter(selectable) ?? [];
+    const index = row.findIndex((item) => item.id === seat.id);
+    switch (keyEvent.key) {
+      case 'ArrowLeft': target = row[index - 1]; break;
+      case 'ArrowRight': target = row[index + 1]; break;
+      case 'Home': target = row[0]; break;
+      case 'End': target = row[row.length - 1]; break;
+      case 'ArrowUp':
+      case 'ArrowDown': {
+        const step = keyEvent.key === 'ArrowUp' ? -1 : 1;
+        for (let next = rowIndex + step; next >= 0 && next < rows.length; next += step) {
+          target = rows[next]?.[1].filter(selectable).sort((a, b) =>
+            Math.abs(a.seatNumber - seat.seatNumber) - Math.abs(b.seatNumber - seat.seatNumber))[0];
+          if (target) break;
+        }
+        break;
+      }
+      default: return;
+    }
+    keyEvent.preventDefault();
+    if (target) seatButtons.current.get(target.id)?.focus();
+  };
   useDocumentTitle(`${t('seats.title')} — ${event.title}`);
 
   const continueTo = paths.checkout(event.id);
@@ -55,7 +86,7 @@ function Picker({ event, seats, reload }: { event: EventDto; seats: SeatDto[]; r
         <Link to={paths.event(event.id)} className={styles.back}>
           ← {t('seats.back')}
         </Link>
-        <h1 className={styles.pageTitle}>{event.title}</h1>
+        <h1 className={`${styles.pageTitle} ${event.title.length > 40 ? styles.pageTitleLong : ''}`}>{event.title}</h1>
         <p className={styles.muted}>
           {facts.date} · {facts.time} · {t('seats.hint', { max: MAX_SEATS_PER_ORDER })}
         </p>
@@ -83,8 +114,8 @@ function Picker({ event, seats, reload }: { event: EventDto; seats: SeatDto[]; r
         </ul>
       </div>
 
-      {/* the hall is tilted in 3D, as if you look at it from the back of the room */}
-      <div className={styles.hallViewport}>
+      <p id="seat-navigation" className={styles.muted}>{t('seats.navigation')}</p>
+      <div className={styles.hallViewport} role="group" aria-label={t('seats.title')} aria-describedby="seat-navigation">
         <div className={styles.hall}>
           <div className={styles.stage}>{t('seats.stage')}</div>
           {rows.map(([row, rowSeats]) => (
@@ -104,8 +135,18 @@ function Picker({ event, seats, reload }: { event: EventDto; seats: SeatDto[]; r
                     aria-pressed={selected}
                     aria-disabled={seat.status !== 'AVAILABLE' && !selected}
                     aria-label={seatAriaLabel(seat, selected, i18n)}
+                    disabled={seat.status !== 'AVAILABLE' && !selected}
+                    tabIndex={seat.id === activeId ? 0 : -1}
+                    ref={(button) => {
+                      if (button) seatButtons.current.set(seat.id, button);
+                      else seatButtons.current.delete(seat.id);
+                    }}
+                    onFocus={() => setFocusedId(seat.id)}
+                    onKeyDown={(keyEvent) => moveFocus(keyEvent, seat)}
                     onClick={() => selection.toggle(seat)}
-                  />
+                  >
+                    {selected ? '✓' : seat.seatNumber}
+                  </button>
                 );
               })}
             </div>

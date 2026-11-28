@@ -30,6 +30,7 @@ npm run typecheck   # TypeScript strict
 npm test            # Vitest: API client (token refresh), seat rules, money/time formatting, i18n, error texts
 npm run build
 npm run e2e         # real browser against the running system (needs `docker compose up` and Google Chrome)
+node scripts/ui-regression.mjs http://127.0.0.1:5173 # fixture-based responsive, keyboard and WebGL checks
 ```
 
 `npm run e2e` (`scripts/e2e.mjs`) checks the site in a real browser against the real backend:
@@ -52,7 +53,7 @@ npm run e2e         # real browser against the running system (needs `docker com
 | Payment | Only the test provider of payment-service (`tok_success` / `tok_fail`). The page says so; Payme / Click / Uzum come with stage 4 |
 | Confirmation | If payment-service answers `BOOKING_CONFIRMATION_PENDING`, the site waits while the backend confirms by itself (polling, up to 2 minutes) |
 | Languages | uz / ru / en (`src/shared/i18n`). TypeScript and tests check that all dictionaries have the same keys and placeholders |
-| 3D | three.js / React Three Fiber stage in the hero. It is loaded lazily and only on screens ≥ 768 px with WebGL. Otherwise a CSS version is shown. With `prefers-reduced-motion` the scene is still and scroll effects are off |
+| 3D | Lazy three.js / React Three Fiber concert with performer, animated LED screen, moving lights and crowd. Phones use fewer people, DPR 1 and no shadow maps. Sustained slow rendering falls back to CSS beams. Pause, reduced motion, offscreen and hidden-tab states stop the render loop. |
 | Accessibility | Skip link, visible focus, seat buttons with full labels and `aria-pressed`, focus moves to the first invalid field and to the success heading, live regions for messages |
 
 ### Production serving (`Dockerfile`, `nginx/default.conf.template`)

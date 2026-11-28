@@ -2,7 +2,7 @@ import { lazy, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Link } from 'react-router';
 import type { EventDto } from '../api/types';
-import { hasWebGL } from '../shared/hooks/useDevice';
+import { hasWebGL, usePrefersReducedMotion } from '../shared/hooks/useDevice';
 import { useEventFacts } from '../shared/hooks/useEventFacts';
 import { useI18n } from '../shared/i18n/context';
 import { Poster } from '../shared/ui/Poster';
@@ -62,12 +62,16 @@ export function Hero({ events }: { events: readonly EventDto[] }) {
 
 function HeroFrame({ event, children }: { event: EventDto; children: ReactNode }) {
   const { palette } = useEventFacts(event);
+  const { t } = useI18n();
+  const [paused, setPaused] = useState(false);
+  const reducedMotion = usePrefersReducedMotion();
   return (
     <section
       className={styles.hero}
       style={{ ['--accent' as string]: palette[0], ['--accent-2' as string]: palette[1] }}
       aria-roledescription="carousel"
       aria-label={event.title}
+      data-paused={paused || reducedMotion}
     >
       <AnimatePresence mode="sync">
         <motion.div
@@ -82,10 +86,14 @@ function HeroFrame({ event, children }: { event: EventDto; children: ReactNode }
         </motion.div>
       </AnimatePresence>
       <div className={styles.heroScene}>
-        <Scene3D scene={StageScene} sceneProps={{ palette }} fallback={<StaticBeams />} />
+        <Scene3D scene={StageScene} sceneProps={{ palette }} paused={paused} fallback={<StaticBeams />} />
       </div>
       <div className={styles.heroShade} aria-hidden="true" />
       <div className={styles.heroContent}>{children}</div>
+      <button className={styles.sceneToggle} type="button" disabled={reducedMotion}
+        aria-pressed={paused || reducedMotion} onClick={() => setPaused((value) => !value)}>
+        {t(reducedMotion ? 'hero.motionReduced' : paused ? 'hero.motionPlay' : 'hero.motionPause')}
+      </button>
     </section>
   );
 }
@@ -133,7 +141,7 @@ function HeroText({ event }: { event: EventDto }) {
       exit={{ opacity: 0, y: -30 }}
       transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
     >
-      <h1 className={styles.heroTitle}>{event.title}</h1>
+      <h1 className={`${styles.heroTitle} ${event.title.length > 24 ? styles.heroTitleLong : ''}`}>{event.title}</h1>
       <p className={styles.heroMeta}>
         {facts.date} · {facts.time} · {facts.venue}
       </p>

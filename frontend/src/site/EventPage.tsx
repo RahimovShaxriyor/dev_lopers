@@ -66,7 +66,7 @@ function Details({ event, seats }: { event: EventDto; seats: SeatDto[] | null })
           <Link to={paths.home} className={styles.back}>
             ← {t('event.back')}
           </Link>
-          <h1 className={styles.heroTitle}>{event.title}</h1>
+          <h1 className={`${styles.heroTitle} ${event.title.length > 24 ? styles.heroTitleLong : ''}`}>{event.title}</h1>
           <p className={styles.heroMeta}>
             {facts.date} · {facts.time} · {facts.venue}
           </p>

@@ -98,9 +98,9 @@ function DepthCard({ event }: { event: EventDto }) {
   const ref = useRef<HTMLLIElement>(null);
   const reducedMotion = useReducedMotion();
   const { scrollYProgress } = useScroll({ target: ref, offset: ['start end', 'center center'] });
-  const rotateX = useTransform(scrollYProgress, [0, 1], [18, 0]);
-  const scale = useTransform(scrollYProgress, [0, 1], [0.88, 1]);
-  const opacity = useTransform(scrollYProgress, [0, 0.6], [0.3, 1]);
+  const rotateX = useTransform(scrollYProgress, [0, 1], [8, 0]);
+  const scale = useTransform(scrollYProgress, [0, 1], [0.95, 1]);
+  const opacity = useTransform(scrollYProgress, [0, 0.5], [0.55, 1]);
   const { day, month } = dateParts(event.startsAt, locale);
   const palette = paletteFor(event.id);
 

@@ -33,7 +33,12 @@ export function SiteLayout() {
             session.status === 'signedOut' && <Link to={paths.login}>{t('nav.login')}</Link>
           )}
         </nav>
-        <LocaleSwitch className={styles.locales} buttonClassName={styles.localeButton} />
+        <LocaleSwitch
+          className={styles.locales}
+          buttonsClassName={styles.localeButtons}
+          buttonClassName={styles.localeButton}
+          selectClassName={styles.localeSelect}
+        />
       </header>
 
       <AnimatePresence mode="wait" initial={false}>
@@ -44,7 +49,7 @@ export function SiteLayout() {
           initial={{ opacity: 0, scale: 1.02 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.98 }}
-          transition={{ duration: 0.4, ease: [0.65, 0, 0.35, 1] }}
+          transition={{ duration: 0.28, ease: [0.65, 0, 0.35, 1] }}
         >
           {outlet}
         </motion.main>
