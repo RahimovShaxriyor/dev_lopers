@@ -34,6 +34,30 @@ Authorization: Bearer {{aliceToken}}
 
 { "title": "Not allowed", "venue": "Tashkent", "startsAt": "2030-01-01T10:00:00+05:00" }
 
+### New event can only be DRAFT or PUBLISHED -> 409 EVENT_STATUS_TRANSITION_INVALID
+POST {{gateway}}/api/events
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{ "title": "Born cancelled", "venue": "Tashkent", "startsAt": "2030-01-01T10:00:00+05:00", "status": "CANCELLED" }
+
+### PUBLISHED back to DRAFT -> 409 EVENT_STATUS_TRANSITION_INVALID (run ticket-booking-flow.http 1 first)
+PUT {{gateway}}/api/events/{{eventId}}
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{ "title": "Jazz Night", "venue": "Turkiston Palace, Tashkent", "startsAt": "2027-01-20T19:00:00+05:00", "status": "DRAFT" }
+
+### COMPLETED before the start -> 409 EVENT_NOT_STARTED
+PUT {{gateway}}/api/events/{{eventId}}
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{ "title": "Jazz Night", "venue": "Turkiston Palace, Tashkent", "startsAt": "2027-01-20T19:00:00+05:00", "status": "COMPLETED" }
+
+### A DRAFT (demo event 3) is hidden from anonymous visitors -> 404 EVENT_NOT_FOUND
+GET {{gateway}}/api/events/3
+
 ### Wrong password -> 401 INVALID_CREDENTIALS (many attempts -> 429 RATE_LIMITED)
 POST {{gateway}}/api/auth/login
 Content-Type: application/json

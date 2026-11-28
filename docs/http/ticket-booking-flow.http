@@ -34,7 +34,7 @@ Content-Type: application/json
 
 > {% client.global.set("aliceToken", response.body.accessToken); client.global.set("aliceRefresh", response.body.refreshToken); %}
 
-### 1. Create event (ORGANIZER or ADMIN)
+### 1. Create event (ORGANIZER or ADMIN; the creator owns it: only the owner or an ADMIN may change it)
 POST {{gateway}}/api/events
 Content-Type: application/json
 Authorization: Bearer {{adminToken}}

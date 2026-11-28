@@ -6,9 +6,10 @@
 #
 # The administrator is taken from ADMIN_EMAIL / ADMIN_PASSWORD, or from IDENTITY_ADMIN_* in ./.env.
 #
-# Scenario: users register and log in -> admin makes one of them ORGANIZER -> organizer creates
-#           an event and seats -> user books, pays, gets a confirmed booking and a ticket -> organizer
-#           checks the QR code (once: a second scan is refused). Plus security checks (401/403, other user's data, forged token,
+# Scenario: users register and log in -> admin makes two of them ORGANIZER -> organizer creates
+#           an event and seats (the other organizer cannot change it, add seats or check its tickets; drafts
+#           are hidden from others; status transitions are checked) -> user books, pays, gets a confirmed
+#           booking and a ticket -> organizer checks the QR code (once: a second scan is refused). Plus security checks (401/403, other user's data, forged token,
 #           refresh token rotation), idempotent payment replay, cancel, 10 parallel bookings of one seat
 #           (exactly one must win) and the login rate limit.
 set -euo pipefail
@@ -66,6 +67,7 @@ ALICE_EMAIL="alice-$RUN_ID@example.com"
 ALICE_ID=$(register "$ALICE_EMAIL"); pass "alice registered"
 register "bob-$RUN_ID@example.com" >/dev/null; pass "bob registered"
 ORG_ID=$(register "organizer-$RUN_ID@example.com"); pass "organizer registered"
+ORG2_ID=$(register "organizer2-$RUN_ID@example.com"); pass "second organizer registered"
 ALICE=$(login "$ALICE_EMAIL" smoke-password-1); cp "$TMP_DIR/tokens" "$TMP_DIR/alice-tokens"
 BOB=$(login "bob-$RUN_ID@example.com" smoke-password-1)
 ADMIN=$(login "$ADMIN_EMAIL" "$ADMIN_PASSWORD"); pass "admin logged in"
@@ -74,6 +76,9 @@ expect_eq 403 "$status" "a USER cannot give roles"
 status=$(request PUT "/api/users/$ORG_ID/roles" '{"roles":["ORGANIZER"]}' "$ADMIN")
 expect_eq 200 "$status" "admin made the organizer"
 ORGANIZER=$(login "organizer-$RUN_ID@example.com" smoke-password-1)
+status=$(request PUT "/api/users/$ORG2_ID/roles" '{"roles":["ORGANIZER"]}' "$ADMIN")
+expect_eq 200 "$status" "admin made the second organizer"
+ORGANIZER2=$(login "organizer2-$RUN_ID@example.com" smoke-password-1)
 status=$(request GET /api/users/me "" "$ALICE")
 expect_eq "$ALICE_ID" "$(body | jq -r .id)" "/api/users/me"
 
@@ -86,11 +91,45 @@ expect_eq 403 "$status" "a USER cannot create events"
 status=$(request POST /api/events "$event_body" "$ORGANIZER")
 expect_eq 201 "$status" "event created by the organizer"
 EVENT_ID=$(body | jq -r .id)
+status=$(request PUT "/api/events/$EVENT_ID" "${event_body/Smoke Test Concert/Hijacked}" "$ORGANIZER2")
+expect_eq 404 "$status" "another organizer cannot change the event"
+expect_eq EVENT_NOT_FOUND "$(body | jq -r .code)" "error code"
+status=$(request PUT "/api/events/$EVENT_ID" "${event_body/\"PUBLISHED\"/\"DRAFT\"}" "$ORGANIZER")
+expect_eq 409 "$status" "PUBLISHED cannot go back to DRAFT"
+expect_eq EVENT_STATUS_TRANSITION_INVALID "$(body | jq -r .code)" "error code"
+status=$(request PUT "/api/events/$EVENT_ID" "${event_body/\"PUBLISHED\"/\"COMPLETED\"}" "$ORGANIZER")
+expect_eq EVENT_NOT_STARTED "$(body | jq -r .code)" "COMPLETED only after the start ($status)"
+status=$(request POST /api/events "${event_body/\"PUBLISHED\"/\"CANCELLED\"}" "$ORGANIZER")
+expect_eq 409 "$status" "a new event cannot start CANCELLED"
+status=$(request PUT "/api/events/$EVENT_ID" "$event_body" "$ADMIN")
+expect_eq 200 "$status" "an admin can change any event"
+
+echo "1b. Draft is visible only to its organizer"
+status=$(request POST /api/events "${event_body/\"PUBLISHED\"/\"DRAFT\"}" "$ORGANIZER")
+expect_eq 201 "$status" "draft created"
+DRAFT_ID=$(body | jq -r .id)
+status=$(request GET "/api/events/$DRAFT_ID")
+expect_eq 404 "$status" "anonymous visitor does not see the draft"
+status=$(request GET "/api/events/$DRAFT_ID" "" "$ORGANIZER2")
+expect_eq 404 "$status" "another organizer does not see the draft"
+status=$(request GET "/api/events/$DRAFT_ID" "" "$ORGANIZER")
+expect_eq DRAFT "$(body | jq -r .status)" "the organizer sees own draft ($status)"
+status=$(request GET "/api/events?status=DRAFT&size=100")
+expect_eq 0 "$(body | jq "[.items[] | select(.id == $DRAFT_ID)] | length")" "draft is not listed for anonymous visitors"
+status=$(request POST /api/seats "{\"eventId\":$DRAFT_ID,\"seats\":[{\"rowLabel\":\"A\",\"seatNumber\":1,\"priceMinor\":100}]}" "$ORGANIZER")
+expect_eq 201 "$status" "the organizer adds seats to own draft"
+status=$(request PUT "/api/events/$DRAFT_ID" "$event_body" "$ORGANIZER")
+expect_eq PUBLISHED "$(body | jq -r .status)" "draft published ($status)"
+status=$(request GET "/api/events/$DRAFT_ID")
+expect_eq 200 "$status" "published event is public"
 
 echo "2. Add 3 seats (150 000 UZS = 15000000 tiyin)"
 status=$(request POST /api/seats "{\"eventId\":$EVENT_ID,\"seats\":[{\"rowLabel\":\"A\",\"seatNumber\":1,\"priceMinor\":15000000},{\"rowLabel\":\"A\",\"seatNumber\":2,\"priceMinor\":15000000},{\"rowLabel\":\"A\",\"seatNumber\":3,\"priceMinor\":15000000}]}" "$ORGANIZER")
 expect_eq 201 "$status" "seats created"
 SEAT_1=$(body | jq -r '.[0].id'); SEAT_2=$(body | jq -r '.[1].id'); SEAT_3=$(body | jq -r '.[2].id')
+
+status=$(request POST /api/seats "{\"eventId\":$EVENT_ID,\"seats\":[{\"rowLabel\":\"Z\",\"seatNumber\":1,\"priceMinor\":100}]}" "$ORGANIZER2")
+expect_eq 404 "$status" "another organizer cannot add seats"
 
 echo "3. List available seats"
 status=$(request GET "/api/seats?eventId=$EVENT_ID&availableOnly=true")
@@ -139,8 +178,10 @@ QR_TOKEN=$(body | jq -r .qrToken)
 SCAN="{\"qrToken\":\"$QR_TOKEN\",\"eventId\":$EVENT_ID}"
 status=$(request POST /api/tickets/validate "$SCAN" "$ALICE")
 expect_eq 403 "$status" "a USER cannot check tickets"
-status=$(request POST /api/tickets/validate "{\"qrToken\":\"$QR_TOKEN\",\"eventId\":$((EVENT_ID + 1000000))}" "$ORGANIZER")
-expect_eq WRONG_EVENT "$(body | jq -r .reason)" "ticket of another event is refused"
+status=$(request POST /api/tickets/validate "$SCAN" "$ORGANIZER2")
+expect_eq 403 "$status" "another organizer cannot check (and use up) this ticket"
+status=$(request POST /api/tickets/validate "{\"qrToken\":\"$QR_TOKEN\",\"eventId\":$DRAFT_ID}" "$ORGANIZER")
+expect_eq WRONG_EVENT "$(body | jq -r .reason)" "ticket of the organizer's other event is refused"
 status=$(request POST /api/tickets/validate "$SCAN" "$ORGANIZER")
 expect_eq 200 "$status" "first scan"
 expect_eq true "$(body | jq -r .valid)" "first scan lets the ticket in"

@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import uz.devlopers.common.exception.ApiException;
 import uz.devlopers.common.exception.ConflictException;
 import uz.devlopers.common.exception.NotFoundException;
+import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.seat.client.EventClient;
 import uz.devlopers.seat.dto.CreateSeatsRequest;
 import uz.devlopers.seat.dto.EventSummary;
@@ -54,9 +55,16 @@ public class SeatService {
         this.holdGrace = holdGrace;
     }
 
-    /** Not @Transactional on purpose: the HTTP call to event-service must not keep a DB connection open. */
-    public List<SeatResponse> createSeats(CreateSeatsRequest request) {
+    /**
+     * Adds seats to an event of {@code user} (any event for an ADMIN). Another organizer's event answers
+     * 404, as if it did not exist. Not @Transactional on purpose: the HTTP call to event-service must not
+     * keep a DB connection open.
+     */
+    public List<SeatResponse> createSeats(CreateSeatsRequest request, CurrentUser user) {
         EventSummary event = eventClient.getEvent(request.eventId());
+        if (!event.isManagedBy(user.id(), user.isAdmin())) {
+            throw new NotFoundException("EVENT_NOT_FOUND", "Event " + request.eventId() + " not found");
+        }
         if (event.isFinal()) {
             throw new ConflictException("EVENT_NOT_OPEN", "Event " + event.id() + " is " + event.status());
         }

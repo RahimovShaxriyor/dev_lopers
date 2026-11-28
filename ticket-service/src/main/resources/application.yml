@@ -19,12 +19,23 @@ spring:
   flyway:
     locations: classpath:db/migration
 
+clients:
+  event-service:
+    url: ${EVENT_SERVICE_URL:http://localhost:8081}
+  connect-timeout: PT2S
+  read-timeout: PT5S
+
 security:
   jwt:
     # Public keys of identity-service; issuer and audience must match identity-service
     jwk-set-uri: ${JWT_JWK_SET_URI:http://localhost:8086/.well-known/jwks.json}
     issuer: ${JWT_ISSUER:ticket-booking-identity}
     audience: ${JWT_AUDIENCE:ticket-booking-api}
+  # This service's own credentials for calling /internal/** of event-service (who owns an event)
+  service-client:
+    client-id: ticket-service
+    client-secret: ${SERVICE_CLIENT_SECRET:}
+    identity-url: ${IDENTITY_SERVICE_URL:http://localhost:8086}
 
 management:
   endpoints:

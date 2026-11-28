@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.seat.dto.CreateSeatsRequest;
 import uz.devlopers.seat.dto.SeatAvailabilityResponse;
 import uz.devlopers.seat.dto.SeatResponse;
@@ -30,10 +31,11 @@ public class SeatController {
         this.seatService = seatService;
     }
 
+    /** Only the organizer of the event or an ADMIN; for anybody else the event answers 404. */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public List<SeatResponse> create(@Valid @RequestBody CreateSeatsRequest request) {
-        return seatService.createSeats(request);
+    public List<SeatResponse> create(@Valid @RequestBody CreateSeatsRequest request, CurrentUser user) {
+        return seatService.createSeats(request, user);
     }
 
     @GetMapping

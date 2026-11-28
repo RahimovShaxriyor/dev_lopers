@@ -1,30 +1,65 @@
 package uz.devlopers.ticket.service;
 
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import uz.devlopers.common.exception.ApiException;
+import uz.devlopers.common.exception.NotFoundException;
 import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.common.security.Roles;
+import uz.devlopers.ticket.client.EventClient;
 
 /**
- * Who may check tickets in at the entrance of an event.
+ * Who may check tickets in at the entrance of an event: an ADMIN for every event, an ORGANIZER only for
+ * the events they own (event-service {@code organizer_id}). Events without an owner belong to the ADMINs.
  *
- * <p>Today: any ADMIN or ORGANIZER (the role is also enforced in SecurityConfig). Events have no owner
- * yet; once event-service stores {@code organizer_id} (audit fix stage 2, fix/event-owner) this method
- * must allow an ORGANIZER only for events they own and keep ADMIN for all events.
- *
- * <p>Known gap until then: a scan uses the ticket up, so any ORGANIZER who has someone's QR could mark it
- * USED for its real event. The QR is a bearer secret (whoever has it can enter anyway), so this adds no
- * new way in, but it can turn the owner away; stage 2 closes it.
+ * <p>The owner of an event never changes, so it is asked from event-service once per event and kept in
+ * memory: a busy entrance does not call event-service for every scan. ADMIN scans never call it.
+ * Unknown events are not remembered (they may be created later). If event-service is down, organizers
+ * of events not seen yet get 503 EVENT_SERVICE_UNAVAILABLE.
  */
 @Component
 public class EventAccess {
 
+    /** More events than this at once means the cache is simply started over. */
+    private static final int MAX_CACHED_EVENTS = 10_000;
+
+    private final EventClient eventClient;
+    private final Map<Long, Optional<String>> ownerByEvent = new ConcurrentHashMap<>();
+
+    public EventAccess(EventClient eventClient) {
+        this.eventClient = eventClient;
+    }
+
     public void checkCanScan(CurrentUser user, Long eventId) {
-        if (user.isAdmin() || user.hasRole(Roles.ORGANIZER)) {
+        if (user.isAdmin()) {
+            return;
+        }
+        if (user.hasRole(Roles.ORGANIZER) && ownerOf(eventId).filter(user.id()::equals).isPresent()) {
             return;
         }
         throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN",
                 "Not allowed to check tickets for event " + eventId);
+    }
+
+    /** Empty = the event has no owner, or it does not exist. */
+    private Optional<String> ownerOf(Long eventId) {
+        Optional<String> cached = ownerByEvent.get(eventId);
+        if (cached != null) {
+            return cached;
+        }
+        Optional<String> owner;
+        try {
+            owner = Optional.ofNullable(eventClient.getEvent(eventId).organizerId());
+        } catch (NotFoundException e) {
+            return Optional.empty();
+        }
+        if (ownerByEvent.size() >= MAX_CACHED_EVENTS) {
+            ownerByEvent.clear();
+        }
+        ownerByEvent.put(eventId, owner);
+        return owner;
     }
 }

@@ -33,6 +33,11 @@ sequenceDiagram
   токены этой сессии (семьи). `POST /api/auth/logout` отзывает семью.
 - **Роли:** `USER` (все), `ORGANIZER` (мероприятия, места, проверка билетов), `ADMIN` (всё + назначение ролей),
   `SERVICE` (только сервисы, только `/internal/**`).
+- **Владелец мероприятия:** у мероприятия есть `organizer_id` (кто создал). Менять мероприятие, добавлять места и
+  проверять билеты на входе может только владелец или `ADMIN`; для чужого организатора мероприятие отвечает
+  404 (`EVENT_NOT_FOUND`), проверка билета — 403. Черновик (`DRAFT`) видят только владелец и `ADMIN`.
+  Мероприятия без владельца (созданные до появления владельцев, демо-данные) принадлежат администраторам.
+  seat-service и ticket-service узнают владельца через `GET /internal/events/{id}` (сервисный токен).
 - **Защита в глубину:** токен проверяют и gateway, и каждый сервис. Даже прямой запрос на порт сервиса без токена
   получает 401, а `/internal/**` без сервисного токена — 401/403.
 - **Rate limiting:** Redis, token bucket.
@@ -71,7 +76,7 @@ sequenceDiagram
 | Секрет | Где задаётся | Примечание |
 |---|---|---|
 | Пароли БД (`*_DB_PASSWORD`) | `.env` | у каждого сервиса свой пользователь БД |
-| `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET` | `.env` | длинные случайные строки (`openssl rand -hex 32`) |
+| `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET`, `SEAT_SERVICE_CLIENT_SECRET`, `TICKET_SERVICE_CLIENT_SECRET` | `.env` | длинные случайные строки (`openssl rand -hex 32`) |
 | `QR_TOKEN_SECRET` | `.env` | ключ HMAC для QR-токенов билетов, 32+ символа (`openssl rand -hex 32`); без него ticket-service не стартует; смена ключа аннулирует все выданные QR |
 | `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD` | `.env` | создаёт первого администратора; пароль после входа лучше сменить вручную в БД (API смены пароля — этап 4) |
 | Ключ подписи JWT | `infra/secrets/jwt-private.pem` | `./scripts/generate-jwt-key.sh`, запуск: `docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d`; `infra/secrets/` и `*.pem` в `.gitignore` |

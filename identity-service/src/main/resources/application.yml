@@ -43,6 +43,8 @@ identity:
   service-clients:
     booking-service: ${BOOKING_SERVICE_CLIENT_SECRET:}
     payment-service: ${PAYMENT_SERVICE_CLIENT_SECRET:}
+    seat-service: ${SEAT_SERVICE_CLIENT_SECRET:}
+    ticket-service: ${TICKET_SERVICE_CLIENT_SECRET:}
 
 management:
   endpoints:

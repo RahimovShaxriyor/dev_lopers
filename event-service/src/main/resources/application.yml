@@ -20,6 +20,13 @@ spring:
   flyway:
     locations: classpath:db/migration
 
+event:
+  completion:
+    # How often PUBLISHED events that already took place are marked COMPLETED.
+    interval: PT5M
+    # Events have no end time: an event counts as over this long after its start.
+    after-start: PT12H
+
 security:
   jwt:
     # Public keys of identity-service; issuer and audience must match identity-service

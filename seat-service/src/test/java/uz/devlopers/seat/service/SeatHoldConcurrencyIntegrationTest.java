@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +19,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import uz.devlopers.common.security.CurrentUser;
+import uz.devlopers.common.security.Roles;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import uz.devlopers.common.exception.ConflictException;
@@ -32,7 +35,8 @@ import uz.devlopers.seat.entity.SeatStatus;
 import uz.devlopers.seat.repository.SeatRepository;
 
 /** Many users try to hold the same seat at the same moment: only one may win. */
-@SpringBootTest(properties = "seat.scheduling.enabled=false")
+@SpringBootTest(properties = {"seat.scheduling.enabled=false",
+        "security.service-client.client-secret=test-secret"})
 @Import(TestcontainersConfiguration.class)
 class SeatHoldConcurrencyIntegrationTest {
 
@@ -47,13 +51,15 @@ class SeatHoldConcurrencyIntegrationTest {
     @MockitoBean
     private EventClient eventClient;
 
+    private static final CurrentUser ORGANIZER = new CurrentUser("organizer-1", Set.of(Roles.USER, Roles.ORGANIZER));
+
     @Test
     void onlyOneOfConcurrentHoldsSucceeds() throws Exception {
         long eventId = 777_000_000L + System.nanoTime() % 1_000_000;
         when(eventClient.getEvent(anyLong())).thenReturn(
-                new EventSummary(eventId, "PUBLISHED", Instant.now().plus(5, ChronoUnit.DAYS)));
+                new EventSummary(eventId, "PUBLISHED", Instant.now().plus(5, ChronoUnit.DAYS), "organizer-1"));
         Long seatId = seatService.createSeats(new CreateSeatsRequest(eventId, null,
-                List.of(new SeatItem("A", 1, 1_000_000L)))).getFirst().id();
+                List.of(new SeatItem("A", 1, 1_000_000L))), ORGANIZER).getFirst().id();
 
         Instant heldUntil = Instant.now().plus(10, ChronoUnit.MINUTES);
         CountDownLatch startSignal = new CountDownLatch(1);

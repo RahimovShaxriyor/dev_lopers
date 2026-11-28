@@ -40,6 +40,11 @@ security:
     jwk-set-uri: ${JWT_JWK_SET_URI:http://localhost:8086/.well-known/jwks.json}
     issuer: ${JWT_ISSUER:ticket-booking-identity}
     audience: ${JWT_AUDIENCE:ticket-booking-api}
+  # This service's own credentials for calling /internal/** of event-service
+  service-client:
+    client-id: seat-service
+    client-secret: ${SERVICE_CLIENT_SECRET:}
+    identity-url: ${IDENTITY_SERVICE_URL:http://localhost:8086}
 
 management:
   endpoints:

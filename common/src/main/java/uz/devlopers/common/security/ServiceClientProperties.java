@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
  * Credentials of this service for service-to-service calls ({@code security.service-client.*}).
- * Only services that call /internal/** of other services set them (booking-service, payment-service).
+ * Only services that call /internal/** of other services set them (booking, payment, seat and ticket services).
  */
 @ConfigurationProperties("security.service-client")
 public record ServiceClientProperties(

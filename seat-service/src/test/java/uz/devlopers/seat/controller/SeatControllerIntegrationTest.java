@@ -21,6 +21,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -30,7 +31,8 @@ import uz.devlopers.seat.client.EventClient;
 import uz.devlopers.seat.dto.EventSummary;
 import uz.devlopers.seat.repository.SeatRepository;
 
-@SpringBootTest(properties = "seat.scheduling.enabled=false")
+@SpringBootTest(properties = {"seat.scheduling.enabled=false",
+        "security.service-client.client-secret=test-secret"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class SeatControllerIntegrationTest {
@@ -50,7 +52,7 @@ class SeatControllerIntegrationTest {
     void setUp() {
         eventId = ThreadLocalRandom.current().nextLong(1_000, 1_000_000_000);
         when(eventClient.getEvent(anyLong())).thenAnswer(inv -> new EventSummary(inv.getArgument(0), "PUBLISHED",
-                Instant.now().plus(10, ChronoUnit.DAYS)));
+                Instant.now().plus(10, ChronoUnit.DAYS), "organizer-1"));
     }
 
     @Test
@@ -155,7 +157,7 @@ class SeatControllerIntegrationTest {
     void holdIsRejectedForEventThatIsNotOpen() throws Exception {
         long seatId = createSeat("E", 1, 100);
         when(eventClient.getEvent(eventId)).thenReturn(new EventSummary(eventId, "CANCELLED",
-                Instant.now().plus(1, ChronoUnit.DAYS)));
+                Instant.now().plus(1, ChronoUnit.DAYS), "organizer-1"));
 
         hold(seatId, UUID.randomUUID(), Instant.now().plus(5, ChronoUnit.MINUTES))
                 .andExpect(status().isConflict())
@@ -206,11 +208,48 @@ class SeatControllerIntegrationTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void onlyTheEventOrganizerOrAnAdminAddsSeats() throws Exception {
+        createSeatRequest("H", 1, 100, user("organizer-2", Roles.USER, Roles.ORGANIZER))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("EVENT_NOT_FOUND"));
+        mockMvc.perform(get("/api/seats").param("eventId", String.valueOf(eventId)))
+                .andExpect(jsonPath("$.length()").value(0));
+
+        createSeatRequest("H", 1, 100, user("admin-1", Roles.USER, Roles.ADMIN)).andExpect(status().isCreated());
+        createSeatRequest("H", 2, 100).andExpect(status().isCreated());
+    }
+
+    @Test
+    void organizerAddsSeatsToOwnDraftButNotToAdminOwnedEvent() throws Exception {
+        when(eventClient.getEvent(eventId)).thenReturn(new EventSummary(eventId, "DRAFT",
+                Instant.now().plus(3, ChronoUnit.DAYS), "organizer-1"));
+        createSeatRequest("I", 1, 100).andExpect(status().isCreated());
+
+        long adminOwned = eventId + 1;
+        when(eventClient.getEvent(adminOwned)).thenReturn(new EventSummary(adminOwned, "PUBLISHED",
+                Instant.now().plus(3, ChronoUnit.DAYS), null));
+        String body = """
+                {"eventId":%d,"seats":[{"rowLabel":"I","seatNumber":1,"priceMinor":100}]}
+                """.formatted(adminOwned);
+        mockMvc.perform(post("/api/seats").with(user("organizer-1", Roles.USER, Roles.ORGANIZER))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/seats").with(user("admin-1", Roles.USER, Roles.ADMIN))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated());
+    }
+
     private ResultActions createSeatRequest(String row, int number, long priceMinor) throws Exception {
+        return createSeatRequest(row, number, priceMinor, user("organizer-1", Roles.USER, Roles.ORGANIZER));
+    }
+
+    private ResultActions createSeatRequest(String row, int number, long priceMinor, JwtRequestPostProcessor staff)
+            throws Exception {
         String body = """
                 {"eventId":%d,"seats":[{"rowLabel":"%s","seatNumber":%d,"priceMinor":%d}]}
                 """.formatted(eventId, row, number, priceMinor);
-        return mockMvc.perform(post("/api/seats").with(user("organizer-1", Roles.USER, Roles.ORGANIZER)).contentType(MediaType.APPLICATION_JSON).content(body));
+        return mockMvc.perform(post("/api/seats").with(staff).contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
     private ResultActions hold(long seatId, UUID token, Instant until) throws Exception {

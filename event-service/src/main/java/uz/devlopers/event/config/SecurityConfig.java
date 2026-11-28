@@ -15,7 +15,8 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, ServiceSecurity security) throws Exception {
         return security.build(http, rules -> rules
-                // anybody can see events; only organizers and admins can create or change them
+                // anybody can read events (drafts only their organizer and admins, see EventService);
+                // only organizers and admins can create them, and change only their own
                 .requestMatchers(HttpMethod.GET, "/api/events", "/api/events/**").permitAll()
                 .requestMatchers("/api/events", "/api/events/**").hasAnyRole(Roles.ORGANIZER, Roles.ADMIN));
     }

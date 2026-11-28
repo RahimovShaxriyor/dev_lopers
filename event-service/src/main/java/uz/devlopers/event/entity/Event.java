@@ -36,6 +36,13 @@ public class Event {
     @Column(nullable = false, length = 20)
     private EventStatus status;
 
+    /**
+     * User id (JWT "sub") of the organizer who created the event; never changes.
+     * {@code null} = owned by the administrators (events created before owners existed).
+     */
+    @Column(name = "organizer_id", length = 64, updatable = false)
+    private String organizerId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -88,6 +95,19 @@ public class Event {
 
     public void setStatus(EventStatus status) {
         this.status = status;
+    }
+
+    public String getOrganizerId() {
+        return organizerId;
+    }
+
+    public void setOrganizerId(String organizerId) {
+        this.organizerId = organizerId;
+    }
+
+    /** The owner and ADMINs may change the event; an event without an owner belongs to the ADMINs. */
+    public boolean isManagedBy(String userId, boolean admin) {
+        return admin || (organizerId != null && organizerId.equals(userId));
     }
 
     public Instant getCreatedAt() {

@@ -46,7 +46,8 @@ flowchart LR
     booking -. internal .-> seat
     booking -. internal .-> ticket
     payment -. internal .-> booking
-    seat -. public .-> event
+    seat -. internal .-> event
+    ticket -. internal .-> event
 ```
 
 | Сервис | Порт | Назначение |
@@ -109,7 +110,7 @@ docker compose up -d --build --wait
 | Переменная | Назначение |
 |---|---|
 | `*_DB_PASSWORD` | Пароли пользователей PostgreSQL (по одному на сервис) |
-| `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET` | Учётные данные сервисов для межсервисных вызовов |
+| `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET`, `SEAT_SERVICE_CLIENT_SECRET`, `TICKET_SERVICE_CLIENT_SECRET` | Учётные данные сервисов для межсервисных вызовов |
 | `QR_TOKEN_SECRET` | Ключ QR-токенов билетов (HMAC, 32+ символа); смена ключа делает все выданные QR недействительными |
 | `IDENTITY_ADMIN_EMAIL`, `IDENTITY_ADMIN_PASSWORD` | Первый администратор |
 | `WEB_HOST_PORT` | Порт веб-сайта (по умолчанию 3000) |
@@ -134,11 +135,11 @@ docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d
 |---|---|
 | `/api/auth` | `register`, `login`, `refresh`, `logout` |
 | `/api/users` | профиль текущего пользователя, назначение ролей (ADMIN) |
-| `/api/events` | список и просмотр; создание и изменение (ORGANIZER, ADMIN) |
-| `/api/seats` | доступность мест; создание (ORGANIZER, ADMIN) |
+| `/api/events` | список и просмотр (черновики — только владелец и ADMIN); создание (ORGANIZER, ADMIN), изменение — владелец или ADMIN |
+| `/api/seats` | доступность мест; создание (владелец мероприятия или ADMIN) |
 | `/api/bookings` | создание, просмотр и отмена собственных бронирований |
 | `/api/payments` | оплата бронирования (заголовок `Idempotency-Key`) |
-| `/api/tickets` | собственные билеты; проверка QR-токена (ORGANIZER, ADMIN) |
+| `/api/tickets` | собственные билеты; проверка QR-токена (организатор этого мероприятия или ADMIN) |
 
 Правила API:
 - Ошибки возвращаются в формате [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) со

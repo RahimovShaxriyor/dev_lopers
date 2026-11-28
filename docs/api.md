@@ -92,12 +92,17 @@
 
 | Метод | Путь | Ответ |
 |---|---|---|
-| POST | `/api/events` | 201 + `Location` (роль `ORGANIZER` или `ADMIN`) |
-| GET | `/api/events?status=PUBLISHED&page=0&size=20` | 200, страница (size ≤ 100), сортировка по `startsAt` |
-| GET | `/api/events/{id}` | 200 / 404 |
-| PUT | `/api/events/{id}` | 200 (полное обновление, `ORGANIZER`/`ADMIN`) / 409 `EVENT_STATUS_FINAL` |
+| POST | `/api/events` | 201 + `Location` (роль `ORGANIZER` или `ADMIN`; создатель становится владельцем) / 409 `EVENT_STATUS_TRANSITION_INVALID` |
+| GET | `/api/events?status=PUBLISHED&page=0&size=20` | 200, страница (size ≤ 100), сортировка по `startsAt`; черновики — только свои (`ADMIN` — все) |
+| GET | `/api/events/{id}` | 200 / 404 (в том числе чужой `DRAFT`) |
+| PUT | `/api/events/{id}` | 200 (полное обновление, владелец или `ADMIN`; для других 404) / 409 `EVENT_STATUS_FINAL`, `EVENT_STATUS_TRANSITION_INVALID`, `EVENT_NOT_STARTED` / 400 `EVENT_START_IN_PAST` |
 
-Создание (`status` необязателен, по умолчанию `DRAFT`; `startsAt` должен быть в будущем):
+Владелец мероприятия — организатор, который его создал (`organizer_id`, в ответе API не показывается).
+Изменить мероприятие и добавить в него места может только владелец или `ADMIN`; для других организаторов
+мероприятие отвечает `404 EVENT_NOT_FOUND`, как несуществующее. Мероприятия, созданные до появления
+владельцев (демо-данные), принадлежат администраторам: их меняет только `ADMIN`.
+
+Создание (`status` необязателен, по умолчанию `DRAFT`; можно только `DRAFT` или `PUBLISHED`; `startsAt` должен быть в будущем):
 
 ```json
 {"title":"Jazz Night","description":"Live jazz","venue":"Tashkent","startsAt":"2027-01-20T19:00:00+05:00","status":"PUBLISHED"}
@@ -111,13 +116,28 @@
 
 Список: `{"items":[...],"page":0,"size":20,"totalElements":3,"totalPages":1}`.
 
-Статусы: `DRAFT`, `PUBLISHED` (можно бронировать), `CANCELLED`, `COMPLETED` (финальные — изменить статус нельзя).
+Статусы и переходы:
+
+| Из | В | Условие |
+|---|---|---|
+| — (создание) | `DRAFT`, `PUBLISHED` | иначе 409 `EVENT_STATUS_TRANSITION_INVALID` |
+| `DRAFT` | `PUBLISHED`, `CANCELLED` | публикация — только если `startsAt` в будущем (иначе 400 `EVENT_START_IN_PAST`) |
+| `PUBLISHED` | `CANCELLED`, `COMPLETED` | `COMPLETED` — только после начала (иначе 409 `EVENT_NOT_STARTED`) |
+| `CANCELLED`, `COMPLETED` | — | финальные: мероприятие больше не меняется (409 `EVENT_STATUS_FINAL`) |
+
+Остальные переходы (например, `PUBLISHED` → `DRAFT`) — 409 `EVENT_STATUS_TRANSITION_INVALID`. Тот же статус
+можно оставить и поменять остальные поля. Новое значение `startsAt` должно быть в будущем (400 `EVENT_START_IN_PAST`).
+
+- `DRAFT` видят только владелец и `ADMIN`; `PUBLISHED` можно бронировать.
+- Фоновая задача раз в 5 минут переводит `PUBLISHED` в `COMPLETED` через 12 часов после начала
+  (`event.completion.interval`, `event.completion.after-start`): времени окончания у мероприятия нет.
+- Отмена (`CANCELLED`) пока только меняет статус; возвраты и отмена билетов — отдельный этап.
 
 ## Seats — `/api/seats`
 
 | Метод | Путь | Ответ |
 |---|---|---|
-| POST | `/api/seats` | 201, список созданных мест (`ORGANIZER`/`ADMIN`) / 409 `SEAT_ALREADY_EXISTS`, `EVENT_NOT_OPEN` / 400 `DUPLICATE_SEAT_IN_REQUEST` |
+| POST | `/api/seats` | 201, список созданных мест (владелец мероприятия или `ADMIN`, в том числе в `DRAFT`) / 404 `EVENT_NOT_FOUND` (нет мероприятия или оно чужое) / 409 `SEAT_ALREADY_EXISTS`, `EVENT_NOT_OPEN` / 400 `DUPLICATE_SEAT_IN_REQUEST` |
 | GET | `/api/seats?eventId=1&availableOnly=true` | 200, список мест мероприятия |
 | GET | `/api/seats/{id}` | 200 / 404 |
 | GET | `/api/seats/{id}/availability` | 200 |
@@ -172,7 +192,7 @@
 |---|---|---|
 | GET | `/api/tickets/{ticketId}` | 200 (владелец или `ADMIN`) / 404 |
 | GET | `/api/tickets?bookingId=1` | 200 (владелец или `ADMIN`) / 404 |
-| POST | `/api/tickets/validate` `{"qrToken":"...","eventId":4}` | `ORGANIZER`/`ADMIN`; всегда 200, результат в `valid`; успешная проверка гасит билет (`USED`) |
+| POST | `/api/tickets/validate` `{"qrToken":"...","eventId":4}` | организатор этого мероприятия или `ADMIN` (иначе 403 `FORBIDDEN`); 200, результат в `valid`; успешная проверка гасит билет (`USED`) |
 
 ```json
 {"id":"57394ca9-564f-4a4d-9db8-a55f99aca0c6","bookingId":1,"userId":"0d7d9f24-3fe7-43e3-9fd6-f484aa55543a","eventId":4,"seatId":21,"qrToken":"gbTYbvmcgNTxAo67NbLTsuZZnPbb5szza0FxwGfNjh8","status":"VALID","issuedAt":"2026-11-22T12:32:30.013135Z"}
@@ -186,8 +206,10 @@
 - билет другого события (`eventId` не совпал): `{"valid":false,"reason":"WRONG_EVENT"}` без данных билета — билет не гасится;
 - отменённый билет: `reason` = `TICKET_CANCELLED`; неизвестный токен: `{"valid":false,"reason":"UNKNOWN_TOKEN",...}`.
 
-`eventId` обязателен (400 без него). Сейчас проверять может любой `ORGANIZER`/`ADMIN`; ограничение
-«только организатор этого события» появится вместе с владельцем события (`organizer_id`).
+`eventId` обязателен (400 без него). Проверять билеты может `ADMIN` (любое мероприятие) или `ORGANIZER` —
+только своего мероприятия; чужое, несуществующее или принадлежащее администраторам мероприятие — 403 `FORBIDDEN`.
+Владельца ticket-service узнаёт у event-service один раз и запоминает (владелец не меняется). Если event-service
+недоступен, организатор ещё не проверенного мероприятия получает 503 `EVENT_SERVICE_UNAVAILABLE`.
 
 `qrToken` — `HMAC-SHA256(QR_TOKEN_SECRET, ticketId)`, Base64URL, 43 символа. В БД хранится только
 SHA-256 токена (`qr_token_hash`), поэтому дамп базы без секрета не даёт рабочих QR; владелец получает
@@ -210,8 +232,9 @@ SHA-256 токена (`qr_token_hash`), поэтому дамп базы без 
 
 | Сервис | Метод и путь | Кто вызывает |
 |---|---|---|
-| identity | `POST /internal/auth/token` `{clientId, clientSecret}` → `{accessToken, expiresIn}` | booking, payment |
+| identity | `POST /internal/auth/token` `{clientId, clientSecret}` → `{accessToken, expiresIn}` | booking, payment, seat, ticket |
 | identity | `GET /.well-known/jwks.json` — публичные ключи | gateway, все сервисы |
+| event | `GET /internal/events/{id}` → `{id, status, startsAt, organizerId}` (любой статус, `organizerId` = `null` у мероприятий администраторов) / 404 | seat, ticket |
 | seat | `POST /internal/seats/{id}/hold` `{holdToken, heldUntil}` | booking |
 | seat | `POST /internal/seats/{id}/sell` `{holdToken}` | booking |
 | seat | `POST /internal/seats/{id}/release` `{holdToken}` → 204 | booking |

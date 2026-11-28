@@ -5,6 +5,7 @@ import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import uz.devlopers.common.exception.ConflictException;
 import uz.devlopers.common.exception.NotFoundException;
 import uz.devlopers.common.security.CurrentUser;
@@ -24,14 +25,17 @@ public class TicketService {
     private final TicketMapper ticketMapper;
     private final QrTokens qrTokens;
     private final EventAccess eventAccess;
+    private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
     public TicketService(TicketRepository ticketRepository, TicketMapper ticketMapper,
-                         QrTokens qrTokens, EventAccess eventAccess, Clock clock) {
+                         QrTokens qrTokens, EventAccess eventAccess, TransactionTemplate transactionTemplate,
+                         Clock clock) {
         this.ticketRepository = ticketRepository;
         this.ticketMapper = ticketMapper;
         this.qrTokens = qrTokens;
         this.eventAccess = eventAccess;
+        this.transactionTemplate = transactionTemplate;
         this.clock = clock;
     }
 
@@ -90,11 +94,15 @@ public class TicketService {
      * successful check marks it USED, every later one answers TICKET_ALREADY_USED with the first scan time.
      * The decision is one conditional UPDATE, so concurrent scans of the same QR let in exactly one person.
      * One transaction: the row stays locked by the UPDATE until the answer is read back, so the reply
-     * always shows the state this scan wrote.
+     * always shows the state this scan wrote. The access check (it may call event-service) runs before the
+     * transaction, so no database connection waits for HTTP.
      */
-    @Transactional
     public TicketValidationResponse validate(ValidateTicketRequest request, CurrentUser staff) {
         eventAccess.checkCanScan(staff, request.eventId());
+        return transactionTemplate.execute(status -> markUsed(request, staff));
+    }
+
+    private TicketValidationResponse markUsed(ValidateTicketRequest request, CurrentUser staff) {
         String hash = QrTokens.hash(request.qrToken());
         for (int attempt = 1; ; attempt++) {
             int updated = ticketRepository.markUsed(hash, request.eventId(), staff.id(), clock.instant());

@@ -8,10 +8,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,6 +21,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import uz.devlopers.common.exception.ConflictException;
 import uz.devlopers.common.exception.NotFoundException;
+import uz.devlopers.common.security.CurrentUser;
+import uz.devlopers.common.security.Roles;
 import uz.devlopers.event.dto.CreateEventRequest;
 import uz.devlopers.event.dto.EventResponse;
 import uz.devlopers.event.dto.UpdateEventRequest;
@@ -31,6 +35,7 @@ import uz.devlopers.event.repository.EventRepository;
 class EventServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-11-22T10:00:00Z");
+    private static final CurrentUser ORGANIZER = new CurrentUser("organizer-1", Set.of(Roles.USER, Roles.ORGANIZER));
 
     @Mock
     private EventRepository eventRepository;
@@ -39,28 +44,31 @@ class EventServiceTest {
 
     @BeforeEach
     void setUp() {
-        eventService = new EventService(eventRepository, new EventMapper(), Clock.fixed(NOW, ZoneOffset.UTC));
+        eventService = new EventService(eventRepository, new EventMapper(), Clock.fixed(NOW, ZoneOffset.UTC),
+                Duration.ofHours(12));
     }
 
     @Test
-    void createDefaultsToDraftAndConvertsTimeToUtc() {
+    void createDefaultsToDraftConvertsTimeToUtcAndRemembersTheOwner() {
         when(eventRepository.save(any(Event.class))).thenAnswer(inv -> inv.getArgument(0));
         OffsetDateTime startsAt = OffsetDateTime.parse("2026-12-20T19:00:00+05:00");
 
         EventResponse response = eventService.create(
-                new CreateEventRequest("  Jazz  ", null, "Tashkent", startsAt, null));
+                new CreateEventRequest("  Jazz  ", null, "Tashkent", startsAt, null), ORGANIZER);
 
         assertThat(response.status()).isEqualTo(EventStatus.DRAFT);
         assertThat(response.title()).isEqualTo("Jazz");
         assertThat(response.startsAt()).isEqualTo(Instant.parse("2026-12-20T14:00:00Z"));
         assertThat(response.createdAt()).isEqualTo(NOW);
+        verify(eventRepository).save(org.mockito.ArgumentMatchers.argThat(
+                event -> "organizer-1".equals(event.getOrganizerId())));
     }
 
     @Test
     void getMissingEventThrowsNotFound() {
         when(eventRepository.findById(42L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> eventService.get(42L))
+        assertThatThrownBy(() -> eventService.get(42L, null))
                 .isInstanceOf(NotFoundException.class)
                 .hasMessageContaining("42");
     }
@@ -69,12 +77,22 @@ class EventServiceTest {
     void finalStatusCannotBeChanged() {
         Event event = new Event();
         event.setStatus(EventStatus.COMPLETED);
+        event.setOrganizerId("organizer-1");
         when(eventRepository.findById(1L)).thenReturn(Optional.of(event));
 
         UpdateEventRequest request = new UpdateEventRequest("T", null, "V",
                 OffsetDateTime.parse("2026-12-20T19:00:00+05:00"), EventStatus.PUBLISHED);
 
-        assertThatThrownBy(() -> eventService.update(1L, request)).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> eventService.update(1L, request, ORGANIZER))
+                .isInstanceOf(ConflictException.class)
+                .hasFieldOrPropertyWithValue("code", "EVENT_STATUS_FINAL");
         verify(eventRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void completionJobUsesTheDelayAfterStart() {
+        eventService.completeStartedEvents();
+
+        verify(eventRepository).completeStartedBefore(NOW.minus(Duration.ofHours(12)), NOW);
     }
 }

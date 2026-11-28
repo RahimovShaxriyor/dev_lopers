@@ -1,6 +1,10 @@
 package uz.devlopers.ticket.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -23,6 +27,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import javax.sql.DataSource;
 import org.flywaydb.core.api.configuration.Configuration;
 import org.flywaydb.core.api.migration.Context;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,11 +35,15 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import uz.devlopers.ticket.TestcontainersConfiguration;
 import uz.devlopers.common.security.Roles;
 import uz.devlopers.common.security.CurrentUser;
+import uz.devlopers.common.exception.NotFoundException;
+import uz.devlopers.ticket.client.EventClient;
+import uz.devlopers.ticket.dto.EventSummary;
 import uz.devlopers.ticket.dto.IssueTicketRequest;
 import uz.devlopers.ticket.dto.TicketValidationResponse;
 import uz.devlopers.ticket.dto.ValidateTicketRequest;
@@ -44,7 +53,8 @@ import uz.devlopers.ticket.service.QrTokens;
 import uz.devlopers.ticket.repository.TicketRepository;
 import uz.devlopers.ticket.service.TicketService;
 
-@SpringBootTest(properties = "ticket.qr.secret=test-qr-secret-0123456789abcdef0123456789")
+@SpringBootTest(properties = {"ticket.qr.secret=test-qr-secret-0123456789abcdef0123456789",
+        "security.service-client.client-secret=test-secret"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class TicketControllerIntegrationTest {
@@ -66,6 +76,15 @@ class TicketControllerIntegrationTest {
 
     @Autowired
     private V3__RekeyLegacyQrTokens rekeyMigration;
+
+    @MockitoBean
+    private EventClient eventClient;
+
+    @BeforeEach
+    void setUp() {
+        // "staff-1" organizes every event unless a test says otherwise
+        when(eventClient.getEvent(anyLong())).thenAnswer(inv -> new EventSummary(inv.getArgument(0), "staff-1"));
+    }
 
     @Test
     void issueIsIdempotentAndTicketCanBeRead() throws Exception {
@@ -210,7 +229,9 @@ class TicketControllerIntegrationTest {
         try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
             List<Future<TicketValidationResponse>> futures = new ArrayList<>();
             for (int i = 0; i < 8; i++) {
-                CurrentUser staff = new CurrentUser("staff-" + i, Set.of(Roles.USER, Roles.ORGANIZER));
+                CurrentUser staff = i % 2 == 0
+                        ? new CurrentUser("staff-1", Set.of(Roles.USER, Roles.ORGANIZER))
+                        : new CurrentUser("admin-" + i, Set.of(Roles.USER, Roles.ADMIN));
                 futures.add(pool.submit(() -> {
                     start.await();
                     return ticketService.validate(request, staff);
@@ -250,6 +271,50 @@ class TicketControllerIntegrationTest {
         mockMvc.perform(post("/internal/tickets").with(user("user-1")).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"bookingId\":1,\"userId\":\"user-1\",\"eventId\":1,\"seatId\":1}"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void onlyTheEventOrganizerOrAnAdminChecksItsTickets() throws Exception {
+        long eventId = randomId();
+        when(eventClient.getEvent(eventId)).thenReturn(new EventSummary(eventId, "organizer-a"));
+        String body = issue(randomId(), "user-1", eventId, 10).andReturn().getResponse().getContentAsString();
+        String scan = "{\"qrToken\":\"%s\",\"eventId\":%d}".formatted(JsonPath.read(body, "$.qrToken"), eventId);
+
+        // another organizer cannot check in (and so cannot use up) a ticket of this event
+        mockMvc.perform(post("/api/tickets/validate").with(user("staff-1", Roles.USER, Roles.ORGANIZER))
+                        .contentType(MediaType.APPLICATION_JSON).content(scan))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        assertThat(ticketRepository.findByQrTokenHash(QrTokens.hash(JsonPath.read(body, "$.qrToken"))).orElseThrow()
+                .getStatus()).isEqualTo(TicketStatus.VALID);
+
+        mockMvc.perform(post("/api/tickets/validate").with(user("organizer-a", Roles.USER, Roles.ORGANIZER))
+                        .contentType(MediaType.APPLICATION_JSON).content(scan))
+                .andExpect(jsonPath("$.valid").value(true));
+        mockMvc.perform(post("/api/tickets/validate").with(user("admin-1", Roles.USER, Roles.ADMIN))
+                        .contentType(MediaType.APPLICATION_JSON).content(scan))
+                .andExpect(jsonPath("$.reason").value("TICKET_ALREADY_USED"));
+        // the owner is asked once and remembered; admins never need it
+        verify(eventClient, times(1)).getEvent(eventId);
+    }
+
+    @Test
+    void eventsWithoutOwnerOrUnknownAreCheckedOnlyByAdmins() throws Exception {
+        long adminOwned = randomId();
+        long unknown = randomId();
+        when(eventClient.getEvent(adminOwned)).thenReturn(new EventSummary(adminOwned, null));
+        when(eventClient.getEvent(unknown)).thenThrow(new NotFoundException("EVENT_NOT_FOUND", "no"));
+
+        for (long eventId : new long[] {adminOwned, unknown}) {
+            mockMvc.perform(post("/api/tickets/validate").with(user("staff-1", Roles.USER, Roles.ORGANIZER))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"qrToken\":\"x\",\"eventId\":%d}".formatted(eventId)))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/tickets/validate").with(user("admin-1", Roles.USER, Roles.ADMIN))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"qrToken\":\"x\",\"eventId\":%d}".formatted(eventId)))
+                    .andExpect(jsonPath("$.reason").value("UNKNOWN_TOKEN"));
+        }
     }
 
     @Test
