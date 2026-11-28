@@ -154,6 +154,50 @@ class SeatControllerIntegrationTest {
     }
 
     @Test
+    void holderExtendsItsHoldButNobodyElseCanAndALostHoldIsNotRetaken() throws Exception {
+        long seatId = createSeat("E", 1, 100);
+        UUID owner = UUID.randomUUID();
+        hold(seatId, owner, Instant.now().plus(1, ChronoUnit.MINUTES)).andExpect(status().isOk());
+
+        Instant later = Instant.now().plus(15, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.MILLIS);
+        extend(seatId, owner, later)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.heldUntil").value(later.toString()));
+        extend(seatId, UUID.randomUUID(), later)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SEAT_HOLD_MISMATCH"));
+        extend(seatId, owner, Instant.now().plus(2, ChronoUnit.HOURS))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_HOLD_TIME"));
+
+        // a hold that expired beyond the grace period (or was released) is not taken back by extend
+        long otherSeat = createSeat("E", 2, 100);
+        UUID lateOwner = UUID.randomUUID();
+        Instant longAgo = Instant.now().minus(20, ChronoUnit.MINUTES);
+        seatRepository.hold(otherSeat, lateOwner, Instant.now().minus(1, ChronoUnit.MINUTES), longAgo, longAgo);
+        extend(otherSeat, lateOwner, later).andExpect(status().isConflict());
+        tokenCall(seatId, "release", owner).andExpect(status().isNoContent());
+        extend(seatId, owner, later).andExpect(status().isConflict());
+    }
+
+    @Test
+    void seatInternalApiIsOnlyForBookingService() throws Exception {
+        long seatId = createSeat("F", 1, 100);
+        String body = """
+                {"holdToken":"%s","heldUntil":"%s"}
+                """.formatted(UUID.randomUUID(), Instant.now().plus(5, ChronoUnit.MINUTES));
+        for (String action : new String[] {"hold", "extend"}) {
+            mockMvc.perform(post("/internal/seats/{id}/" + action, seatId).with(service("payment-service"))
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
+        mockMvc.perform(post("/internal/seats/{id}/sell", seatId).with(service("ticket-service"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"holdToken\":\"" + UUID.randomUUID() + "\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void holdIsRejectedForEventThatIsNotOpen() throws Exception {
         long seatId = createSeat("E", 1, 100);
         when(eventClient.getEvent(eventId)).thenReturn(new EventSummary(eventId, "CANCELLED",
@@ -257,6 +301,14 @@ class SeatControllerIntegrationTest {
                 {"holdToken":"%s","heldUntil":"%s"}
                 """.formatted(token, until);
         return mockMvc.perform(post("/internal/seats/{id}/hold", seatId).with(service("booking-service"))
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions extend(long seatId, UUID token, Instant until) throws Exception {
+        String body = """
+                {"holdToken":"%s","heldUntil":"%s"}
+                """.formatted(token, until);
+        return mockMvc.perform(post("/internal/seats/{id}/extend", seatId).with(service("booking-service"))
                 .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 

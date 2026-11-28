@@ -224,7 +224,12 @@ class EventControllerIntegrationTest {
                 .andExpect(jsonPath("$.status").value("DRAFT"))
                 .andExpect(jsonPath("$.organizerId").value("organizer-1"))
                 .andExpect(jsonPath("$.startsAt").value(FUTURE.toInstant().toString()));
+        mockMvc.perform(get("/internal/events/{id}", id).with(service("ticket-service"))).andExpect(status().isOk());
         mockMvc.perform(get("/internal/events/{id}", id).with(ORGANIZER)).andExpect(status().isForbidden());
+        // services that have no business with events are refused
+        mockMvc.perform(get("/internal/events/{id}", id).with(service("payment-service")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mockMvc.perform(get("/internal/events/{id}", 999_999).with(service("seat-service")))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("EVENT_NOT_FOUND"));

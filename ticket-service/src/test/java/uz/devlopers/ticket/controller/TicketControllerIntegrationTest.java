@@ -271,6 +271,11 @@ class TicketControllerIntegrationTest {
         mockMvc.perform(post("/internal/tickets").with(user("user-1")).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"bookingId\":1,\"userId\":\"user-1\",\"eventId\":1,\"seatId\":1}"))
                 .andExpect(status().isForbidden());
+        // neither can another service: only booking-service issues tickets
+        mockMvc.perform(post("/internal/tickets").with(service("payment-service")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"bookingId\":1,\"userId\":\"user-1\",\"eventId\":1,\"seatId\":1}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
 
     @Test

@@ -45,6 +45,54 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
     int expireStaleForSeat(@Param("seatId") Long seatId, @Param("now") Instant now);
 
     /**
+     * Payment-service is about to charge: bind the payment (from now on cancel and the expiry job leave the
+     * booking alone) and move the deadline to {@code expiresAt}. Only a booking that is not expired by our clock.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Booking b
+            set b.paymentId = :paymentId,
+                b.expiresAt = :expiresAt,
+                b.updatedAt = :now,
+                b.version = b.version + 1
+            where b.id = :id
+              and b.status = uz.devlopers.booking.entity.BookingStatus.PENDING
+              and b.paymentId is null
+              and b.expiresAt > :now
+            """)
+    int startPayment(@Param("id") Long id, @Param("paymentId") Long paymentId,
+                     @Param("expiresAt") Instant expiresAt, @Param("now") Instant now);
+
+    /** The payment failed before any money was taken: the booking can be paid again (or expire, or be cancelled). */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Booking b
+            set b.paymentId = null,
+                b.updatedAt = :now,
+                b.version = b.version + 1
+            where b.id = :id
+              and b.status = uz.devlopers.booking.entity.BookingStatus.PENDING
+              and b.paymentId = :paymentId
+            """)
+    int releasePayment(@Param("id") Long id, @Param("paymentId") Long paymentId, @Param("now") Instant now);
+
+    /** The seat hold was lost before a payment started (seat-service no longer knows our token). */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Booking b
+            set b.status = uz.devlopers.booking.entity.BookingStatus.EXPIRED,
+                b.updatedAt = :now,
+                b.version = b.version + 1
+            where b.id = :id
+              and b.status = uz.devlopers.booking.entity.BookingStatus.PENDING
+              and b.paymentId is null
+            """)
+    int expireAfterLostHold(@Param("id") Long id, @Param("now") Instant now);
+
+    /**
      * Payment-service starts confirmation: attach the payment so that the booking can no longer be
      * cancelled or expired. Allowed once (before expiry + grace) or again with the same payment (retry).
      */

@@ -13,6 +13,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.stereotype.Component;
 import uz.devlopers.common.security.JwtProperties;
 import uz.devlopers.common.security.Roles;
+import uz.devlopers.common.security.ServiceSecurity;
 import uz.devlopers.identity.config.IdentityProperties;
 import uz.devlopers.identity.entity.User;
 
@@ -42,7 +43,7 @@ public class AccessTokenIssuer {
     }
 
     public IssuedToken forService(String clientId) {
-        return issue("service:" + clientId, List.of(Roles.SERVICE), identityProperties.serviceTokenTtl());
+        return issue(ServiceSecurity.SERVICE_SUBJECT_PREFIX + clientId, List.of(Roles.SERVICE), identityProperties.serviceTokenTtl());
     }
 
     private IssuedToken issue(String subject, List<String> roles, Duration ttl) {

@@ -24,7 +24,7 @@ public final class TestJwts {
 
     public static JwtRequestPostProcessor service(String serviceName) {
         return jwt()
-                .jwt(token -> token.subject("service:" + serviceName).claim(Roles.CLAIM, List.of(Roles.SERVICE)))
+                .jwt(token -> token.subject(ServiceSecurity.SERVICE_SUBJECT_PREFIX + serviceName).claim(Roles.CLAIM, List.of(Roles.SERVICE)))
                 .authorities(JwtRoles.authoritiesConverter());
     }
 }

@@ -4,8 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -16,8 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static uz.devlopers.common.security.TestJwts.user;
 
 import com.jayway.jsonpath.JsonPath;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -30,28 +33,41 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import uz.devlopers.common.exception.ApiException;
 import uz.devlopers.common.exception.ConflictException;
 import uz.devlopers.common.exception.ServiceUnavailableException;
 import uz.devlopers.payment.TestcontainersConfiguration;
 import uz.devlopers.payment.client.BookingClient;
 import uz.devlopers.payment.client.BookingInfo;
 import uz.devlopers.payment.dto.CreatePaymentRequest;
+import uz.devlopers.payment.entity.Payment;
+import uz.devlopers.payment.entity.PaymentStatus;
 import uz.devlopers.payment.repository.PaymentRepository;
 import uz.devlopers.payment.service.MockPaymentProvider;
-import uz.devlopers.payment.service.PaymentConfirmationRetryJob;
+import uz.devlopers.payment.service.PaymentConfirmationService;
+import uz.devlopers.payment.service.PaymentProvider;
+import uz.devlopers.payment.service.PaymentRecoveryJob;
 import uz.devlopers.payment.service.PaymentService;
 
-/** Real PostgreSQL; booking-service is a Mockito mock; the mock provider is spied to count charges. */
-@SpringBootTest(properties = {"payment.scheduling.enabled=false", "payment.confirmation-retry.min-age=PT0S",
+/**
+ * Real PostgreSQL; booking-service is a Mockito mock; the mock provider is spied to count charges and to simulate
+ * lost answers. Back-off is in milliseconds here (1, 2, 4, 4 ms; 4 attempts) so the recovery job can run at once.
+ */
+@SpringBootTest(properties = {"payment.scheduling.enabled=false",
+        "payment.recovery.base-delay=PT0.001S", "payment.recovery.max-delay=PT0.004S",
+        "payment.recovery.max-attempts=4", "payment.recovery.pending-check-after=PT0S",
         "security.service-client.client-secret=test-secret"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -66,10 +82,16 @@ class PaymentIntegrationTest {
     private PaymentService paymentService;
 
     @Autowired
+    private PaymentConfirmationService paymentConfirmationService;
+
+    @Autowired
     private PaymentRepository paymentRepository;
 
     @Autowired
-    private PaymentConfirmationRetryJob retryJob;
+    private PaymentRecoveryJob recoveryJob;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @MockitoBean
     private BookingClient bookingClient;
@@ -83,7 +105,7 @@ class PaymentIntegrationTest {
     void setUp() {
         bookingId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
         when(bookingClient.getBooking(bookingId)).thenReturn(new BookingInfo(bookingId, USER, 15_000_000L, "UZS",
-                "PENDING", Instant.now().plus(10, ChronoUnit.MINUTES)));
+                "PENDING"));
     }
 
     @Test
@@ -94,20 +116,26 @@ class PaymentIntegrationTest {
                 .andExpect(jsonPath("$.status").value("SUCCESS"))
                 .andExpect(jsonPath("$.amountMinor").value(15_000_000))
                 .andExpect(jsonPath("$.bookingConfirmed").value(true))
+                .andExpect(jsonPath("$.needsAttention").value(false))
                 .andReturn().getResponse().getContentAsString();
         long paymentId = ((Number) JsonPath.read(body, "$.id")).longValue();
-        verify(bookingClient).confirmBooking(bookingId, paymentId);
+        // the booking is bound (and its hold extended) BEFORE the money is charged
+        InOrder order = inOrder(bookingClient, paymentProvider);
+        order.verify(bookingClient).startPayment(bookingId, paymentId);
+        order.verify(paymentProvider).charge(15_000_000L, "UZS", "tok_success", PaymentProvider.chargeKey(paymentId));
+        order.verify(bookingClient).confirmBooking(bookingId, paymentId);
 
         pay(key, USER, bookingId, "tok_success")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(paymentId));
-        verify(paymentProvider, times(1)).charge(anyLong(), anyString(), anyString(), eq(key));
+        verify(paymentProvider, times(1)).charge(anyLong(), anyString(), anyString(), anyString());
 
         mockMvc.perform(get("/api/payments/{id}", paymentId).with(user(USER)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCESS"));
         mockMvc.perform(get("/api/payments/{id}", paymentId).with(user("someone-else")))
                 .andExpect(status().isNotFound());
+        assertThat(payment(paymentId).getNextRetryAt()).isNull(); // nothing left for the recovery job
     }
 
     @Test
@@ -120,15 +148,51 @@ class PaymentIntegrationTest {
     }
 
     @Test
-    void declinedPaymentCanBeRetriedWithNewKey() throws Exception {
-        pay(UUID.randomUUID().toString(), USER, bookingId, MockPaymentProvider.DECLINED_TOKEN)
+    void sameKeyFromTwoUsersCreatesTwoPayments() throws Exception {
+        String key = "shared-key-" + UUID.randomUUID();
+        long otherBooking = bookingId == Long.MAX_VALUE ? bookingId - 1 : bookingId + 1;
+        when(bookingClient.getBooking(otherBooking)).thenReturn(new BookingInfo(otherBooking, "user-8", 100L, "UZS",
+                "PENDING"));
+
+        String first = pay(key, USER, bookingId, "tok_success").andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String second = pay(key, "user-8", otherBooking, "tok_success").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat((Object) JsonPath.read(second, "$.id")).isNotEqualTo(JsonPath.read(first, "$.id"));
+    }
+
+    @Test
+    void declinedPaymentReleasesTheBookingAndCanBeRetriedWithNewKey() throws Exception {
+        String body = pay(UUID.randomUUID().toString(), USER, bookingId, MockPaymentProvider.DECLINED_TOKEN)
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("FAILED"))
-                .andExpect(jsonPath("$.failureReason").value("CARD_DECLINED"));
+                .andExpect(jsonPath("$.failureReason").value("CARD_DECLINED"))
+                .andReturn().getResponse().getContentAsString();
+        long failedId = ((Number) JsonPath.read(body, "$.id")).longValue();
+        verify(bookingClient).releasePayment(bookingId, failedId);
+        assertThat(payment(failedId).getNextRetryAt()).isNull();
 
         pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("SUCCESS"));
+    }
+
+    @Test
+    void failedReleaseOfTheBookingIsRetriedInTheBackground() throws Exception {
+        doThrow(new ServiceUnavailableException("BOOKING_SERVICE_UNAVAILABLE", "down"))
+                .doNothing()
+                .when(bookingClient).releasePayment(eq(bookingId), anyLong());
+        pay(UUID.randomUUID().toString(), USER, bookingId, MockPaymentProvider.DECLINED_TOKEN)
+                .andExpect(jsonPath("$.status").value("FAILED"));
+        long paymentId = paymentIdForBooking();
+        assertThat(payment(paymentId).getNextRetryAt()).isNotNull();
+
+        runRecoveryJob();
+
+        verify(bookingClient, times(2)).releasePayment(bookingId, paymentId);
+        assertThat(payment(paymentId).getNextRetryAt()).isNull();
     }
 
     @Test
@@ -140,6 +204,119 @@ class PaymentIntegrationTest {
     }
 
     @Test
+    void bookingRefusingToStartThePaymentMeansNoCharge() throws Exception {
+        // booking-service decides by its own clock: the deadline is over
+        doThrow(new ConflictException("BOOKING_EXPIRED", "expired"))
+                .when(bookingClient).startPayment(eq(bookingId), anyLong());
+
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BOOKING_EXPIRED"));
+        verify(paymentProvider, never()).charge(anyLong(), anyString(), anyString(), anyString());
+        Payment failed = payment(paymentIdForBooking());
+        assertThat(failed.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(failed.getFailureReason()).isEqualTo("BOOKING_EXPIRED");
+    }
+
+    @Test
+    void bookingServiceDownAtStartMeansNoChargeAndTheBookingIsReleased() throws Exception {
+        doThrow(new ServiceUnavailableException("BOOKING_SERVICE_UNAVAILABLE", "timeout"))
+                .when(bookingClient).startPayment(eq(bookingId), anyLong());
+
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
+                .andExpect(status().isServiceUnavailable());
+        verify(paymentProvider, never()).charge(anyLong(), anyString(), anyString(), anyString());
+        // the timed out start may have bound the payment on the other side
+        verify(bookingClient).releasePayment(bookingId, paymentIdForBooking());
+        assertThat(payment(paymentIdForBooking()).getStatus()).isEqualTo(PaymentStatus.FAILED);
+    }
+
+    @Test
+    void lostProviderAnswerLeavesPaymentPendingAndTheJobReconcilesIt() throws Exception {
+        // the provider charges, but its answer never arrives
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            throw new IllegalStateException("read timeout");
+        }).when(paymentProvider).charge(anyLong(), anyString(), anyString(), anyString());
+
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        verify(bookingClient, never()).confirmBooking(anyLong(), anyLong());
+
+        runRecoveryJob();
+
+        long paymentId = paymentIdForBooking();
+        mockMvc.perform(get("/api/payments/{id}", paymentId).with(user(USER)))
+                .andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.bookingConfirmed").value(true));
+        verify(bookingClient).confirmBooking(bookingId, paymentId);
+        verify(paymentProvider, times(1)).charge(anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void replayOfPendingPaymentReconcilesIt() throws Exception {
+        String key = UUID.randomUUID().toString();
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            throw new IllegalStateException("connection reset");
+        }).when(paymentProvider).charge(anyLong(), anyString(), anyString(), anyString());
+        pay(key, USER, bookingId, "tok_success").andExpect(jsonPath("$.status").value("PENDING"));
+
+        pay(key, USER, bookingId, "tok_success")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.bookingConfirmed").value(true));
+        verify(paymentProvider, times(1)).charge(anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void chargeThatNeverReachedTheProviderFailsAfterTheGiveUpTime() throws Exception {
+        doThrow(new IllegalStateException("connection refused"))
+                .when(paymentProvider).charge(anyLong(), anyString(), anyString(), anyString());
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        long paymentId = paymentIdForBooking();
+
+        runRecoveryJob(); // the provider does not know it yet, but it may still be on its way
+        assertThat(payment(paymentId).getStatus()).isEqualTo(PaymentStatus.PENDING);
+
+        jdbcTemplate.update("update payments set created_at = created_at - interval '11 minutes' where id = ?",
+                paymentId);
+        runRecoveryJob();
+
+        Payment failed = payment(paymentId);
+        assertThat(failed.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(failed.getFailureReason()).isEqualTo("PROVIDER_NO_ANSWER");
+        verify(bookingClient).releasePayment(bookingId, paymentId);
+        // the booking is free for a new attempt
+        doCallRealMethod().when(paymentProvider).charge(anyLong(), anyString(), anyString(), anyString());
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("SUCCESS"));
+    }
+
+    @Test
+    void lateChargeOfAPaymentAlreadyGivenUpIsRefunded() throws Exception {
+        doThrow(new IllegalStateException("connection refused"))
+                .when(paymentProvider).charge(anyLong(), anyString(), anyString(), anyString());
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success");
+        long paymentId = paymentIdForBooking();
+        jdbcTemplate.update("update payments set created_at = created_at - interval '11 minutes' where id = ?",
+                paymentId);
+        runRecoveryJob();
+        assertThat(payment(paymentId).getStatus()).isEqualTo(PaymentStatus.FAILED);
+
+        // ... and then the first request's charge comes back successful after all
+        Payment result = paymentConfirmationService.applyChargeResult(payment(paymentId),
+                PaymentProvider.ChargeResult.success("mock_late"));
+
+        assertThat(result.getStatus()).isEqualTo(PaymentStatus.REFUNDED);
+        assertThat(result.getFailureReason()).isEqualTo("LATE_CHARGE");
+        verify(paymentProvider).refund("mock_late", 15_000_000L, "UZS", PaymentProvider.refundKey(paymentId));
+    }
+
+    @Test
     void paymentIsRefundedWhenBookingCannotBeConfirmed() throws Exception {
         doThrow(new ConflictException("BOOKING_EXPIRED", "expired"))
                 .when(bookingClient).confirmBooking(eq(bookingId), anyLong());
@@ -148,7 +325,32 @@ class PaymentIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("REFUNDED"))
                 .andExpect(jsonPath("$.failureReason").value("BOOKING_EXPIRED"));
-        verify(paymentProvider).refund(anyString(), eq(15_000_000L), eq("UZS"));
+        verify(paymentProvider).refund(anyString(), eq(15_000_000L), eq("UZS"),
+                eq(PaymentProvider.refundKey(paymentIdForBooking())));
+    }
+
+    @Test
+    void failedRefundStaysRefundPendingAndIsRetriedUntilRefunded() throws Exception {
+        doThrow(new ConflictException("BOOKING_EXPIRED", "expired"))
+                .when(bookingClient).confirmBooking(eq(bookingId), anyLong());
+        doThrow(new IllegalStateException("provider down"))
+                .doCallRealMethod()
+                .when(paymentProvider).refund(anyString(), anyLong(), anyString(), anyString());
+
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("REFUND_PENDING"))
+                .andExpect(jsonPath("$.failureReason").value("BOOKING_EXPIRED"));
+
+        runRecoveryJob();
+
+        long paymentId = paymentIdForBooking();
+        mockMvc.perform(get("/api/payments/{id}", paymentId).with(user(USER)))
+                .andExpect(jsonPath("$.status").value("REFUNDED"))
+                .andExpect(jsonPath("$.failureReason").value("BOOKING_EXPIRED"));
+        // the same refund key both times: the provider never refunds twice
+        verify(paymentProvider, times(2)).refund(anyString(), eq(15_000_000L), eq("UZS"),
+                eq(PaymentProvider.refundKey(paymentId)));
     }
 
     @Test
@@ -166,7 +368,7 @@ class PaymentIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCESS"))
                 .andExpect(jsonPath("$.bookingConfirmed").value(true));
-        verify(paymentProvider, times(1)).charge(anyLong(), anyString(), anyString(), eq(key));
+        verify(paymentProvider, times(1)).charge(anyLong(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -177,7 +379,7 @@ class PaymentIntegrationTest {
                 .andExpect(status().isServiceUnavailable());
 
         doNothing().when(bookingClient).confirmBooking(eq(bookingId), anyLong());
-        retryJob.retryUnconfirmedPayments();
+        runRecoveryJob();
 
         long paymentId = paymentIdForBooking();
         mockMvc.perform(get("/api/payments/{id}", paymentId).with(user(USER)))
@@ -186,15 +388,44 @@ class PaymentIntegrationTest {
     }
 
     @Test
-    void failedRetryMovesPaymentToEndOfQueue() throws Exception {
+    void unreachableBookingIsRetriedWithBackOffAndThenNeedsAttention() throws Exception {
         doThrow(new ServiceUnavailableException("BOOKING_SERVICE_UNAVAILABLE", "down"))
                 .when(bookingClient).confirmBooking(eq(bookingId), anyLong());
         pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success").andExpect(status().isServiceUnavailable());
-        Instant before = paymentRepository.findById(paymentIdForBooking()).orElseThrow().getUpdatedAt();
+        long paymentId = paymentIdForBooking();
+        assertRetry(paymentId, 1, Duration.ofMillis(1));
 
-        retryJob.retryUnconfirmedPayments();
+        runRecoveryJob();
+        assertRetry(paymentId, 2, Duration.ofMillis(2));
+        runRecoveryJob();
+        assertRetry(paymentId, 3, Duration.ofMillis(4));
+        runRecoveryJob(); // 4th attempt = max-attempts: a person must look at it
 
-        assertThat(paymentRepository.findById(paymentIdForBooking()).orElseThrow().getUpdatedAt()).isAfter(before);
+        Payment stuck = payment(paymentId);
+        assertThat(stuck.isNeedsAttention()).isTrue();
+        assertThat(stuck.getNextRetryAt()).isNull();
+        assertThat(stuck.getStatus()).isEqualTo(PaymentStatus.SUCCESS); // the money stays charged, no auto refund
+        runRecoveryJob();
+        verify(bookingClient, times(4)).confirmBooking(bookingId, paymentId); // no endless retries
+    }
+
+    @Test
+    void permanentRefusalOfBookingServiceNeedsAttentionAtOnce() throws Exception {
+        // the seat is sold but ticket-service refused the ticket: retrying cannot help, refunding would be wrong
+        doThrow(new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "TICKET_ISSUE_REJECTED", "refused"))
+                .when(bookingClient).confirmBooking(eq(bookingId), anyLong());
+
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.bookingConfirmed").value(false))
+                .andExpect(jsonPath("$.needsAttention").value(true))
+                .andExpect(jsonPath("$.failureReason").value("TICKET_ISSUE_REJECTED"));
+
+        runRecoveryJob();
+        verify(bookingClient, times(1)).confirmBooking(eq(bookingId), anyLong());
+        verify(paymentProvider, never()).refund(anyString(), anyLong(), anyString(),
+                eq(PaymentProvider.refundKey(paymentIdForBooking())));
     }
 
     @Test
@@ -205,13 +436,14 @@ class PaymentIntegrationTest {
 
         doThrow(new ConflictException("BOOKING_EXPIRED", "expired"))
                 .when(bookingClient).confirmBooking(eq(bookingId), anyLong());
-        retryJob.retryUnconfirmedPayments();
-        retryJob.retryUnconfirmedPayments();
+        runRecoveryJob();
+        runRecoveryJob();
 
         mockMvc.perform(get("/api/payments/{id}", paymentIdForBooking()).with(user(USER)))
                 .andExpect(jsonPath("$.status").value("REFUNDED"))
                 .andExpect(jsonPath("$.failureReason").value("BOOKING_EXPIRED"));
-        verify(paymentProvider, times(1)).refund(anyString(), anyLong(), anyString());
+        verify(paymentProvider, times(1)).refund(anyString(), anyLong(), anyString(),
+                eq(PaymentProvider.refundKey(paymentIdForBooking())));
     }
 
     @Test
@@ -219,15 +451,6 @@ class PaymentIntegrationTest {
         pay(UUID.randomUUID().toString(), "intruder", bookingId, "tok_success")
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("BOOKING_NOT_FOUND"));
-    }
-
-    @Test
-    void expiredBookingCannotBePaid() throws Exception {
-        when(bookingClient.getBooking(bookingId)).thenReturn(new BookingInfo(bookingId, USER, 100L, "UZS",
-                "PENDING", Instant.now().minusSeconds(1)));
-        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("BOOKING_EXPIRED"));
     }
 
     @Test
@@ -265,7 +488,23 @@ class PaymentIntegrationTest {
             }
         }
         assertThat(paymentIds).hasSize(1);
-        verify(paymentProvider, times(1)).charge(anyLong(), anyString(), anyString(), eq(key));
+        verify(paymentProvider, times(1)).charge(anyLong(), anyString(), anyString(), anyString());
+    }
+
+    private void assertRetry(long paymentId, int retryCount, Duration delay) {
+        Payment payment = payment(paymentId);
+        assertThat(payment.getRetryCount()).isEqualTo(retryCount);
+        assertThat(Duration.between(payment.getUpdatedAt(), payment.getNextRetryAt())).isEqualTo(delay);
+    }
+
+    /** Waits past the (millisecond) back-off, then runs the job once. */
+    private void runRecoveryJob() throws InterruptedException {
+        Thread.sleep(10);
+        recoveryJob.recoverDuePayments();
+    }
+
+    private Payment payment(long id) {
+        return paymentRepository.findById(id).orElseThrow();
     }
 
     private long paymentIdForBooking() {

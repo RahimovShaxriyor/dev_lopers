@@ -14,3 +14,4 @@
 | [0007](0007-rate-limiting-redis.md) | Rate limiting в gateway через Redis | Принято, реализовано (этап 2) |
 | [0008](0008-security-implementation.md) | Детали безопасности: сервисные токены, ключи, ротация refresh, правила доступа | Принято |
 | [0009](0009-web-frontend.md) | Веб-сайт: дизайн Immersive, тот же домен через nginx, refresh-токен в HttpOnly cookie | Принято |
+| [0010](0010-payment-reliability.md) | Надёжность оплаты: двухфазный старт, сверка PENDING, REFUND_PENDING, back-off, allow-list `/internal/**` | Принято (этап 3 аудита) |

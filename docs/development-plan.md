@@ -49,7 +49,7 @@
 
 1. ~~Аутентификация~~ — выполнено (этап 2, собственный identity-service).
 2. ~~Защита внутренних API~~ — выполнено (этап 2, сервисный токен).
-3. Outbox + сообщения (сейчас вместо них — `PaymentConfirmationRetryJob`) (Kafka/RabbitMQ) вместо синхронного confirm: payment → booking → ticket.
+3. Outbox + сообщения (сейчас вместо них — `PaymentRecoveryJob`, ADR 0010) (Kafka/RabbitMQ) вместо синхронного confirm: payment → booking → ticket.
 4. Сверка (reconciliation) зависших `PENDING`-платежей с провайдером.
 5. Check-in: `POST /api/tickets/{id}/use` (VALID → USED) с атомарным UPDATE.
 6. Отмена оплаченной брони с возвратом денег и аннулированием билета.

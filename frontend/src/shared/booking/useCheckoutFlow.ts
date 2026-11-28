@@ -196,7 +196,7 @@ export function useCheckoutFlow(eventId: number) {
             store({ bookingIds, paymentKeys: keys });
             throw new ApiError(402, 'CARD_DECLINED', payment.failureReason ?? 'Declined');
           }
-          if (payment.status === 'REFUNDED') {
+          if (payment.status === 'REFUNDED' || payment.status === 'REFUND_PENDING') {
             throw new ApiError(409, 'PAYMENT_REFUNDED', payment.failureReason ?? 'Refunded');
           }
         } catch (error) {

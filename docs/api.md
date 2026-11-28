@@ -52,7 +52,7 @@
 | 409 | `CONCURRENT_MODIFICATION` | Ресурс изменён параллельным запросом — повторите |
 | 422 | `IDEMPOTENCY_KEY_REUSED` | `Idempotency-Key` уже использован для другого запроса |
 | 503 | `SERVICE_UNAVAILABLE`, `*_SERVICE_UNAVAILABLE` | Сервис недоступен |
-| 503 | `BOOKING_CONFIRMATION_PENDING` | Оплата прошла, бронь ещё не подтверждена — сервер повторит сам (первая попытка через ~30–60 с, затем по кругу), можно повторить тот же запрос |
+| 503 | `BOOKING_CONFIRMATION_PENDING` | Оплата прошла, бронь ещё не подтверждена — сервер повторит сам (через ~30 с, затем с удвоением паузы до 30 мин, всего 10 попыток), можно повторить тот же запрос |
 | 504 | `GATEWAY_TIMEOUT` | Сервис не ответил вовремя |
 | 500 | `INTERNAL_ERROR` | Непредвиденная ошибка |
 
@@ -177,14 +177,25 @@
 | GET | `/api/payments/{id}` | 200 (только свой платёж) |
 
 Сумма берётся из брони, клиент её не передаёт. Mock-провайдер: `tok_fail` — отказ (`FAILED`, `CARD_DECLINED`),
-любой другой токен — успех. Ошибки: 404 `BOOKING_NOT_FOUND`, 409 `BOOKING_NOT_PAYABLE`, `BOOKING_EXPIRED`,
-`PAYMENT_ALREADY_EXISTS`, 422 `IDEMPOTENCY_KEY_REUSED`, 503 `BOOKING_CONFIRMATION_PENDING`.
+любой другой токен — успех. Ошибки: 404 `BOOKING_NOT_FOUND`, 409 `BOOKING_NOT_PAYABLE`, `BOOKING_EXPIRED`
+(срок брони проверяет booking-service по своим часам до списания), `BOOKING_PAYMENT_MISMATCH`,
+`PAYMENT_ALREADY_EXISTS`, 422 `IDEMPOTENCY_KEY_REUSED` (ключ принадлежит пользователю: у разных пользователей
+одинаковые ключи не мешают друг другу), 503 `BOOKING_CONFIRMATION_PENDING`, `PAYMENT_PENDING`.
 
 ```json
-{"id":1,"bookingId":1,"amountMinor":15000000,"currency":"UZS","status":"SUCCESS","providerReference":"mock_7396a721-8fb1-4768-b0c3-33e6bee4f4af","failureReason":null,"bookingConfirmed":true,"createdAt":"2026-11-22T12:32:29.593444Z","updatedAt":"2026-11-22T12:32:30.076566Z"}
+{"id":1,"bookingId":1,"amountMinor":15000000,"currency":"UZS","status":"SUCCESS","providerReference":"mock_7396a721-8fb1-4768-b0c3-33e6bee4f4af","failureReason":null,"bookingConfirmed":true,"needsAttention":false,"createdAt":"2026-11-22T12:32:29.593444Z","updatedAt":"2026-11-22T12:32:30.076566Z"}
 ```
 
-`status`: `PENDING`, `SUCCESS`, `FAILED`, `REFUNDED` (если бронь уже нельзя подтвердить — `failureReason` содержит причину).
+`status`:
+- `PENDING` — провайдер ещё не ответил (или ответ потерян): сервер сам спросит провайдера, клиент может повторить
+  запрос с тем же ключом или опрашивать бронь;
+- `SUCCESS` — деньги списаны (`bookingConfirmed` — бронь подтверждена);
+- `FAILED` — отказ провайдера или бронь нельзя оплатить, деньги не списаны; новая попытка — с новым ключом;
+- `REFUND_PENDING` — бронь нельзя подтвердить, возврат ещё выполняется (сервер повторяет его сам);
+- `REFUNDED` — деньги возвращены (`failureReason` содержит причину).
+
+`needsAttention: true` — сервер перестал повторять фоновый шаг (постоянная ошибка или слишком много попыток),
+платёж разбирает поддержка.
 
 ## Tickets — `/api/tickets` (нужен токен)
 

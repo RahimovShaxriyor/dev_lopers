@@ -12,7 +12,9 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, ServiceSecurity security) throws Exception {
-        // every logged-in user works with their own bookings (owner checks are in BookingService)
-        return security.build(http, rules -> { });
+        // every logged-in user works with their own bookings (owner checks are in BookingService);
+        // the internal API (start payment, confirm, release) is only for payment-service
+        return security.build(http, rules -> rules
+                .requestMatchers("/internal/bookings/**").access(ServiceSecurity.serviceClients("payment-service")));
     }
 }

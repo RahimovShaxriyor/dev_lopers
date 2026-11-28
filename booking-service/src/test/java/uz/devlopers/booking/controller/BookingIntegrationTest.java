@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -159,6 +160,90 @@ class BookingIntegrationTest {
     }
 
     @Test
+    void internalApiIsOnlyForPaymentService() throws Exception {
+        long bookingId = createBooking(USER);
+        // a valid service token of another service is not enough
+        mockMvc.perform(get("/internal/bookings/{id}", bookingId).with(service("seat-service")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/internal/bookings/{id}/confirm", bookingId).with(service("ticket-service"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"paymentId\":1}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/internal/bookings/{id}/start-payment", bookingId).with(service("booking-service"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"paymentId\":1}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void paymentSlowerThanTheHoldStillConfirmsThanksToStartPayment() throws Exception {
+        Instant originalDeadline = Instant.now().plusSeconds(2);
+        holdUntil(originalDeadline);
+        long bookingId = createBooking(USER);
+
+        String body = startPayment(bookingId, 77)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentId").value(77))
+                .andReturn().getResponse().getContentAsString();
+        Instant extended = Instant.parse(JsonPath.read(body, "$.expiresAt"));
+        org.assertj.core.api.Assertions.assertThat(extended).isAfter(originalDeadline.plus(10, ChronoUnit.MINUTES));
+        verify(seatClient).extendHold(eq(seatId), any(UUID.class), eq(extended));
+
+        // the payment (3-D Secure ...) takes longer than the original hold and its grace (PT0S here)
+        Thread.sleep(2_500);
+        expiryJob.expireOverdueBookings();
+        startPayment(bookingId, 77).andExpect(status().isOk()); // a retry of the same start is harmless
+
+        confirm(bookingId, 77)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+    }
+
+    @Test
+    void startPaymentUsesBookingServiceClockAndRefusesAnExpiredBooking() throws Exception {
+        holdUntil(Instant.now().minusSeconds(1));
+        long bookingId = createBooking(USER);
+
+        startPayment(bookingId, 5)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BOOKING_EXPIRED"));
+        verify(seatClient, never()).extendHold(anyLong(), any(), any());
+    }
+
+    @Test
+    void secondPaymentCannotStartWhileOneIsInProgressAndReleaseFreesTheBooking() throws Exception {
+        long bookingId = createBooking(USER);
+        startPayment(bookingId, 5).andExpect(status().isOk());
+
+        startPayment(bookingId, 6)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BOOKING_PAYMENT_MISMATCH"));
+        cancel(bookingId, USER).andExpect(status().isConflict()); // payment in progress
+
+        releasePayment(bookingId, 6).andExpect(status().isNoContent()); // not bound to 6: nothing happens
+        startPayment(bookingId, 6).andExpect(status().isConflict());
+
+        releasePayment(bookingId, 5).andExpect(status().isNoContent());
+        releasePayment(bookingId, 5).andExpect(status().isNoContent()); // idempotent
+        mockMvc.perform(get("/api/bookings/{id}", bookingId).with(user(USER)))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.paymentId").doesNotExist());
+        startPayment(bookingId, 6).andExpect(status().isOk()).andExpect(jsonPath("$.paymentId").value(6));
+    }
+
+    @Test
+    void lostSeatHoldAtStartExpiresBookingWithoutCharge() throws Exception {
+        long bookingId = createBooking(USER);
+        doThrow(new ConflictException("SEAT_HOLD_MISMATCH", "lost"))
+                .when(seatClient).extendHold(anyLong(), any(), any());
+
+        startPayment(bookingId, 9)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BOOKING_EXPIRED"));
+        mockMvc.perform(get("/api/bookings/{id}", bookingId).with(user(USER)))
+                .andExpect(jsonPath("$.status").value("EXPIRED"));
+    }
+
+    @Test
     void bodyValidationErrorsAreKeyedByField() throws Exception {
         mockMvc.perform(post("/api/bookings").with(user(USER))
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
@@ -233,6 +318,16 @@ class BookingIntegrationTest {
 
     private ResultActions confirm(long bookingId, long paymentId) throws Exception {
         return mockMvc.perform(post("/internal/bookings/{id}/confirm", bookingId).with(service("payment-service"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"paymentId\":" + paymentId + "}"));
+    }
+
+    private ResultActions startPayment(long bookingId, long paymentId) throws Exception {
+        return mockMvc.perform(post("/internal/bookings/{id}/start-payment", bookingId).with(service("payment-service"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"paymentId\":" + paymentId + "}"));
+    }
+
+    private ResultActions releasePayment(long bookingId, long paymentId) throws Exception {
+        return mockMvc.perform(post("/internal/bookings/{id}/release-payment", bookingId).with(service("payment-service"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"paymentId\":" + paymentId + "}"));
     }
 

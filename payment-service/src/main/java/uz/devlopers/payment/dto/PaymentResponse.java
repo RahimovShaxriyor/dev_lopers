@@ -12,6 +12,8 @@ public record PaymentResponse(
         String providerReference,
         String failureReason,
         boolean bookingConfirmed,
+        /* the background work on this payment stopped (permanent error or too many attempts); support handles it */
+        boolean needsAttention,
         Instant createdAt,
         Instant updatedAt
 ) {

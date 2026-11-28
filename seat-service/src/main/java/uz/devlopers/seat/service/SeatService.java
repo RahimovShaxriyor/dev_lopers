@@ -123,10 +123,7 @@ public class SeatService {
      */
     public SeatHoldResponse hold(Long seatId, HoldSeatRequest request) {
         Instant now = clock.instant();
-        if (!request.heldUntil().isAfter(now) || request.heldUntil().isAfter(now.plus(maxHoldDuration))) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_HOLD_TIME",
-                    "heldUntil must be in the future and not later than " + maxHoldDuration + " from now");
-        }
+        checkHoldTime(request, now);
         Seat seat = findSeat(seatId);
         EventSummary event = eventClient.getEvent(seat.getEventId());
         if (!event.isBookableAt(now)) {
@@ -137,6 +134,21 @@ public class SeatService {
         int updated = seatRepository.hold(seatId, request.holdToken(), request.heldUntil(), now.minus(holdGrace), now);
         if (updated == 0) {
             throw new ConflictException("SEAT_NOT_AVAILABLE", "Seat " + seatId + " is not available");
+        }
+        return seatMapper.toHoldResponse(findSeat(seatId));
+    }
+
+    /**
+     * Gives the current holder more time (a payment has started). 409 if the hold was lost: released,
+     * expired beyond the grace period or taken by another booking.
+     */
+    public SeatHoldResponse extendHold(Long seatId, HoldSeatRequest request) {
+        Instant now = clock.instant();
+        checkHoldTime(request, now);
+        findSeat(seatId);
+        int updated = seatRepository.extendHold(seatId, request.holdToken(), request.heldUntil(), now.minus(holdGrace), now);
+        if (updated == 0) {
+            throw new ConflictException("SEAT_HOLD_MISMATCH", "Seat " + seatId + " is not held with the given token");
         }
         return seatMapper.toHoldResponse(findSeat(seatId));
     }
@@ -160,6 +172,13 @@ public class SeatService {
     /** Background cleanup of holds whose time (plus grace) is over. */
     public int releaseExpiredHolds() {
         return seatRepository.releaseExpiredHolds(expiredBefore(), clock.instant());
+    }
+
+    private void checkHoldTime(HoldSeatRequest request, Instant now) {
+        if (!request.heldUntil().isAfter(now) || request.heldUntil().isAfter(now.plus(maxHoldDuration))) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_HOLD_TIME",
+                    "heldUntil must be in the future and not later than " + maxHoldDuration + " from now");
+        }
     }
 
     /**

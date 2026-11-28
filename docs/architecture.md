@@ -15,9 +15,9 @@ flowchart LR
 
     st -.->|GET /internal/events/id| ev
     tk -.->|GET /internal/events/id owner| ev
-    bk -.->|/internal/seats/** hold, sell, release| st
+    bk -.->|/internal/seats/** hold, extend, sell, release| st
     bk -.->|/internal/tickets issue| tk
-    pm -.->|/internal/bookings/** get, confirm| bk
+    pm -.->|/internal/bookings/** get, start-payment, release-payment, confirm| bk
 
     ev --- evdb[(event_db)]
     st --- stdb[(seat_db)]
@@ -29,7 +29,8 @@ flowchart LR
 
 - Сплошные стрелки — внешний API через gateway. Пунктир — синхронные вызовы сервис→сервис (REST, `RestClient`).
 - Пути `/internal/**` gateway **не маршрутизирует**: снаружи нельзя заблокировать/продать место или выпустить билет.
-  Кроме того, `/internal/**` принимает только сервисный токен (роль `SERVICE`).
+  Кроме того, `/internal/**` принимает только сервисный токен (роль `SERVICE`) и только от тех сервисов, которым
+  этот путь нужен (allow-list, ADR 0010): например, `/internal/bookings/**` вызывает только payment-service.
 - Каждый запрос `/api/**` (кроме входа и чтения мероприятий/мест) несёт JWT. Его проверяют и gateway, и сервис
   (подпись RS256 по JWKS identity-service, `exp`, `iss`, `aud`). Подробнее: [security.md](security.md).
 - Один контейнер PostgreSQL, но 6 отдельных баз и 6 отдельных пользователей. `CONNECT` к базе отозван у `PUBLIC`,
@@ -67,7 +68,7 @@ PostgreSQL блокирует строку на время `UPDATE`. Второ�
 
 1. **seat-service**: атомарный `UPDATE` (выше) + `CHECK`-ограничение согласованности `status/hold_token/held_until`.
 2. **booking-service**: частичный уникальный индекс `UNIQUE (seat_id) WHERE status IN ('PENDING','CONFIRMED')`.
-3. **payment-service**: `UNIQUE (idempotency_key)` и `UNIQUE (booking_id) WHERE status IN ('PENDING','SUCCESS')`.
+3. **payment-service**: `UNIQUE (user_id, idempotency_key)` и `UNIQUE (booking_id) WHERE status IN ('PENDING','SUCCESS')`.
 4. **ticket-service**: `UNIQUE (booking_id)` — ровно один билет на бронь.
 
 Проверено тестами: 100 параллельных hold в `SeatHoldConcurrencyIntegrationTest` (успех ровно 1) и
@@ -89,9 +90,11 @@ sequenceDiagram
     B-->>C: 201 PENDING, expiresAt
     C->>P: POST /api/payments (Idempotency-Key)
     P->>B: GET /internal/bookings/{id} (сумма берётся из брони)
-    P->>P: mock-провайдер: SUCCESS / FAILED
+    P->>B: POST /internal/bookings/{id}/start-payment {paymentId}
+    B->>S: POST /internal/seats/{id}/extend (тот же holdToken, now + 15 мин)
+    B->>B: привязать платёж, продлить бронь (больше нельзя отменить/просрочить)
+    P->>P: провайдер (ключ payment-<id>): SUCCESS / FAILED (→ release-payment) / нет ответа (PENDING → сверка)
     P->>B: POST /internal/bookings/{id}/confirm {paymentId}
-    B->>B: attach payment (больше нельзя отменить/просрочить)
     B->>S: POST /internal/seats/{id}/sell
     B->>T: POST /internal/tickets (идемпотентно по bookingId)
     B-->>P: 200 CONFIRMED
@@ -105,7 +108,7 @@ sequenceDiagram
 |---|---|---|
 | Seat | `AVAILABLE`, `HELD`, `SOLD` | AVAILABLE→HELD (hold), HELD→SOLD (sell), HELD→AVAILABLE (release / истечение) |
 | Booking | `PENDING`, `CONFIRMED`, `CANCELLED`, `EXPIRED` | PENDING→CONFIRMED (оплата), PENDING→CANCELLED (отмена до оплаты), PENDING→EXPIRED (job / место потеряно) |
-| Payment | `PENDING`, `SUCCESS`, `FAILED`, `REFUNDED` | PENDING→SUCCESS/FAILED (провайдер), SUCCESS→REFUNDED (бронь нельзя подтвердить) |
+| Payment | `PENDING`, `SUCCESS`, `FAILED`, `REFUND_PENDING`, `REFUNDED` (+ флаг `needs_attention`) | PENDING→SUCCESS/FAILED (провайдер или сверка), PENDING→FAILED (бронь отказала в start-payment), SUCCESS→REFUND_PENDING→REFUNDED (бронь нельзя подтвердить; REFUNDED только после ответа провайдера) |
 | Ticket | `VALID`, `USED`, `CANCELLED` | сейчас выпускается только VALID (USED/CANCELLED — следующий этап) |
 
 ## Сбои и повторы
@@ -114,8 +117,11 @@ sequenceDiagram
 |---|---|
 | Повтор `POST /api/payments` с тем же `Idempotency-Key` | Возвращается тот же платёж (200), повторного списания нет |
 | Тот же ключ для другой брони | `422 IDEMPOTENCY_KEY_REUSED` |
-| Оплата прошла, booking-service недоступен | `503 BOOKING_CONFIRMATION_PENDING`; `PaymentConfirmationRetryJob` (каждые 30 с) сам повторяет подтверждение, клиент тоже может повторить запрос с тем же ключом |
-| Место продано, но билет не выпущен | booking отвечает `503 TICKET_ISSUE_FAILED` (повторяемая ошибка, не возврат); retry-job завершает подтверждение |
+| Оплата прошла, booking-service недоступен | `503 BOOKING_CONFIRMATION_PENDING`; `PaymentRecoveryJob` повторяет подтверждение с back-off (30 с, 1, 2, 4 … 30 мин), клиент тоже может повторить запрос с тем же ключом; после 10 попыток — `needs_attention` + лог `NEEDS_ATTENTION` |
+| Провайдер не ответил (таймаут) | Платёж `PENDING` (201); повтор с тем же ключом или job через 1 мин спрашивает провайдера по ключу → `SUCCESS`/`FAILED`; провайдер не знает платёж 10 мин → `FAILED PROVIDER_NO_ANSWER` |
+| Возврат не прошёл | Платёж `REFUND_PENDING`, job повторяет возврат с тем же ключом, `REFUNDED` — только после успеха |
+| Оплата дольше hold (3-D Secure) | start-payment продлил бронь и hold до 15 мин (не дальше 25 мин от создания брони) — место не теряется |
+| Место продано, но билет не выпущен | ticket-service недоступен → `503 TICKET_SERVICE_UNAVAILABLE`, job повторяет; ticket-service отказал (4xx) → `422 TICKET_ISSUE_REJECTED`, платёж сразу `needs_attention` (не возврат и не бесконечный повтор) |
 | Таймаут при hold места | booking освобождает возможный hold по своему токену и отвечает 503 |
 | Оплата прошла, но бронь истекла / место потеряно | Mock-возврат, платёж `REFUNDED` с причиной (`BOOKING_EXPIRED`) |
 | Не удалось сохранить бронь после hold | Место освобождается (компенсация) |

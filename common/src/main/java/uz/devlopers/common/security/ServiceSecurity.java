@@ -1,11 +1,18 @@
 package uz.devlopers.common.security;
 
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.annotation.web.configurers.AuthorizeHttpRequestsConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 
 /**
  * Builds the security filter chain of a service. The rules every service shares are here;
@@ -21,10 +28,17 @@ import org.springframework.security.web.SecurityFilterChain;
  * }</pre>
  *
  * Order of checks: health endpoints and the OpenAPI description are open, then the service rules, then /internal/** needs the
- * SERVICE role, and everything else needs a valid token. No sessions and no cookies: every request
+ * SERVICE role, and everything else needs a valid token. Each service also lists which services may call each of its
+ * /internal/** endpoints ({@link #serviceClients}), so a service token of one service cannot call another service's
+ * internal API it has no business with. No sessions and no cookies: every request
  * carries its own access token, so CSRF protection is not needed.
  */
 public class ServiceSecurity {
+
+    /** Service tokens have the subject {@code service:<client id>} (see identity-service AccessTokenIssuer). */
+    public static final String SERVICE_SUBJECT_PREFIX = "service:";
+
+    private static final String SERVICE_AUTHORITY = "ROLE_" + Roles.SERVICE;
 
     private final SecurityProblemHandler problemHandler;
 
@@ -56,5 +70,22 @@ public class ServiceSecurity {
                         .authenticationEntryPoint(problemHandler)
                         .accessDeniedHandler(problemHandler));
         return http.build();
+    }
+
+    /**
+     * Allows a request only with a service token (role SERVICE) of one of {@code clientIds}:
+     * {@code .requestMatchers("/internal/bookings/**").access(ServiceSecurity.serviceClients("payment-service"))}.
+     * Other services get 403, a request without a token gets 401.
+     */
+    public static AuthorizationManager<RequestAuthorizationContext> serviceClients(String... clientIds) {
+        Set<String> subjects = Arrays.stream(clientIds)
+                .map(clientId -> SERVICE_SUBJECT_PREFIX + clientId)
+                .collect(Collectors.toUnmodifiableSet());
+        return (authentication, context) -> {
+            boolean allowed = authentication.get() instanceof JwtAuthenticationToken token
+                    && subjects.contains(token.getToken().getSubject())
+                    && token.getAuthorities().stream().anyMatch(a -> SERVICE_AUTHORITY.equals(a.getAuthority()));
+            return new AuthorizationDecision(allowed);
+        };
     }
 }

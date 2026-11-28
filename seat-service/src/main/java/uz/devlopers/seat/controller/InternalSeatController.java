@@ -35,6 +35,12 @@ public class InternalSeatController {
         return seatService.hold(id, request);
     }
 
+    /** Booking-service started a payment: the same holder keeps the seat longer (same token). */
+    @PostMapping("/{id}/extend")
+    public SeatHoldResponse extend(@PathVariable Long id, @Valid @RequestBody HoldSeatRequest request) {
+        return seatService.extendHold(id, request);
+    }
+
     @PostMapping("/{id}/sell")
     public SeatResponse sell(@PathVariable Long id, @Valid @RequestBody SeatTokenRequest request) {
         return seatService.sell(id, request.holdToken());

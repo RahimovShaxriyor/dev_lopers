@@ -17,6 +17,8 @@ public class SecurityConfig {
         return security.build(http, rules -> rules
                 // anybody can see seats; only organizers and admins can add them
                 .requestMatchers(HttpMethod.GET, "/api/seats", "/api/seats/**").permitAll()
-                .requestMatchers("/api/seats", "/api/seats/**").hasAnyRole(Roles.ORGANIZER, Roles.ADMIN));
+                .requestMatchers("/api/seats", "/api/seats/**").hasAnyRole(Roles.ORGANIZER, Roles.ADMIN)
+                // hold, extend, sell and release are done only by booking-service
+                .requestMatchers("/internal/seats/**").access(ServiceSecurity.serviceClients("booking-service")));
     }
 }

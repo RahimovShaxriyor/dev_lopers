@@ -53,9 +53,12 @@ export interface PaymentDto {
   id: number;
   bookingId: number;
   amountMinor: number;
-  status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUNDED';
+  /** REFUND_PENDING: the seat could not be kept, the refund is being retried by the backend. */
+  status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUND_PENDING' | 'REFUNDED';
   failureReason: string | null;
   bookingConfirmed: boolean;
+  /** The backend stopped retrying this payment; support has to look at it. */
+  needsAttention?: boolean;
 }
 
 export interface TicketDto {

@@ -7,6 +7,7 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import uz.devlopers.booking.client.SeatClient;
 import uz.devlopers.booking.client.TicketClient;
@@ -22,11 +23,17 @@ import uz.devlopers.common.exception.NotFoundException;
 import uz.devlopers.common.exception.ServiceUnavailableException;
 
 /**
- * Confirms a booking after a successful payment (called by payment-service):
+ * The payment side of a booking (called by payment-service):
  * <pre>
- * 1. attach payment  -> from now on cancel and the expiry job leave the booking alone
- * 2. sell the seat   -> 409 means the hold was lost: booking EXPIRED, payment-service refunds
- * 3. issue ticket    -> booking CONFIRMED
+ * start payment (before the charge):
+ *   1. booking must be PENDING, free and not expired by OUR clock
+ *   2. extend the seat hold (same token) and the booking to now + payment window
+ *   3. bind the payment  -> from now on cancel and the expiry job leave the booking alone
+ * release payment (the charge failed): unbind, the booking can be paid again or expire
+ * confirm (after a successful charge):
+ *   1. attach payment  -> already bound by start payment; kept for payments started before it existed
+ *   2. sell the seat   -> 409 means the hold was lost: booking EXPIRED, payment-service refunds
+ *   3. issue ticket    -> booking CONFIRMED
  * </pre>
  * Safe to retry with the same paymentId: seat sell and ticket issue are idempotent on the other side.
  */
@@ -41,19 +48,74 @@ public class BookingConfirmationService {
     private final TicketClient ticketClient;
     private final Clock clock;
     private final Duration expiryGrace;
+    private final Duration paymentWindow;
+    private final Duration maxHold;
 
     public BookingConfirmationService(BookingRepository bookingRepository,
                                       BookingMapper bookingMapper,
                                       SeatClient seatClient,
                                       TicketClient ticketClient,
                                       Clock clock,
-                                      @Value("${booking.expiry.grace:PT30S}") Duration expiryGrace) {
+                                      @Value("${booking.expiry.grace:PT30S}") Duration expiryGrace,
+                                      @Value("${booking.payment.window:PT15M}") Duration paymentWindow,
+                                      @Value("${booking.payment.max-hold:PT25M}") Duration maxHold) {
         this.bookingRepository = bookingRepository;
         this.bookingMapper = bookingMapper;
         this.seatClient = seatClient;
         this.ticketClient = ticketClient;
         this.clock = clock;
         this.expiryGrace = expiryGrace;
+        this.paymentWindow = paymentWindow;
+        this.maxHold = maxHold;
+    }
+
+    /**
+     * Called before the money is charged. Idempotent for the same paymentId. 409 BOOKING_EXPIRED when the booking's
+     * time (by this service's clock) is over or the seat hold was lost; 409 BOOKING_PAYMENT_MISMATCH when another
+     * payment is in progress.
+     */
+    public BookingResponse startPayment(Long id, Long paymentId) {
+        Booking booking = findBooking(id);
+        if (isStartedOrConfirmedBy(booking, paymentId)) {
+            return bookingMapper.toResponse(booking);
+        }
+        Instant now = clock.instant();
+        if (booking.getStatus() != BookingStatus.PENDING || booking.getPaymentId() != null) {
+            throw rejection(booking, now);
+        }
+        if (!booking.getExpiresAt().isAfter(now)) {
+            throw expired(booking);
+        }
+        Instant payUntil = paymentDeadline(booking, now);
+        if (payUntil.isAfter(booking.getExpiresAt())) {
+            try {
+                seatClient.extendHold(booking.getSeatId(), booking.getHoldToken(), payUntil);
+            } catch (ConflictException | NotFoundException e) {
+                bookingRepository.expireAfterLostHold(id, now);
+                throw new ConflictException("BOOKING_EXPIRED",
+                        "Booking " + id + " expired: the seat is no longer held (" + e.getCode() + ")");
+            }
+        }
+        if (bookingRepository.startPayment(id, paymentId, payUntil, now) == 1) {
+            log.info("Booking {}: payment {} started, held until {}", id, paymentId, payUntil);
+            return bookingMapper.toResponse(findBooking(id));
+        }
+        Booking current = findBooking(id);
+        if (isStartedOrConfirmedBy(current, paymentId)) {
+            return bookingMapper.toResponse(current); // a parallel retry with the same payment was first
+        }
+        if (current.getStatus() == BookingStatus.PENDING && current.getPaymentId() == null) {
+            throw expired(current); // the only remaining reason: its time ran out meanwhile
+        }
+        throw rejection(current, now);
+    }
+
+    /** The payment failed without taking money. Idempotent; does nothing if the booking is not bound to it. */
+    public void releasePayment(Long id, Long paymentId) {
+        findBooking(id);
+        if (bookingRepository.releasePayment(id, paymentId, clock.instant()) == 1) {
+            log.info("Booking {}: failed payment {} released", id, paymentId);
+        }
     }
 
     public BookingResponse confirm(Long id, Long paymentId) {
@@ -64,9 +126,27 @@ public class BookingConfirmationService {
         }
         sellSeat(booking, paymentId);
         TicketInfo ticket = issueTicket(booking);
-        bookingRepository.markConfirmed(id, paymentId, ticket.id(), clock.instant());
+        if (bookingRepository.markConfirmed(id, paymentId, ticket.id(), clock.instant()) == 0) {
+            Booking current = findBooking(id);
+            if (!isConfirmedBy(current, paymentId)) {
+                // the seat is sold and the ticket issued, so this must never become a refund: retry later
+                log.error("Booking {} could not be marked CONFIRMED for payment {}: it is {} (payment {})",
+                        id, paymentId, current.getStatus(), current.getPaymentId());
+                throw new ServiceUnavailableException("BOOKING_CONFIRMATION_CONFLICT",
+                        "Booking " + id + " changed while it was being confirmed, retry later");
+            }
+            return bookingMapper.toResponse(current); // a parallel retry with the same payment was first
+        }
         log.info("Booking {} confirmed with payment {}, ticket {}", id, paymentId, ticket.id());
         return bookingMapper.toResponse(findBooking(id));
+    }
+
+    /** now + payment window, but never shorter than the current deadline and never beyond created + max hold. */
+    private Instant paymentDeadline(Booking booking, Instant now) {
+        Instant wanted = now.plus(paymentWindow);
+        Instant limit = booking.getCreatedAt().plus(maxHold);
+        Instant until = wanted.isBefore(limit) ? wanted : limit;
+        return until.isAfter(booking.getExpiresAt()) ? until : booking.getExpiresAt();
     }
 
     /**
@@ -99,15 +179,20 @@ public class BookingConfirmationService {
         }
     }
 
-    /** The seat is already sold, so every error here must be retryable (503), never a refund trigger. */
+    /**
+     * The seat is already sold, so no error here may trigger a refund (409/404 would). ticket-service down: 503,
+     * retried. ticket-service refused (4xx, e.g. TICKET_BOOKING_MISMATCH): retrying cannot help, so 422 - payment-service
+     * marks the payment NEEDS_ATTENTION for a person to look at.
+     */
     private TicketInfo issueTicket(Booking booking) {
         try {
             return ticketClient.issue(booking);
         } catch (ServiceUnavailableException e) {
             throw e;
         } catch (ApiException e) {
-            throw new ServiceUnavailableException("TICKET_ISSUE_FAILED",
-                    "Seat is sold but the ticket could not be issued yet (" + e.getCode() + "), retry later");
+            log.error("Booking {}: seat is sold but ticket-service refused the ticket with {}", booking.getId(), e.getCode());
+            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "TICKET_ISSUE_REJECTED",
+                    "Seat is sold but ticket-service refused to issue the ticket (" + e.getCode() + ")");
         }
     }
 
@@ -125,6 +210,15 @@ public class BookingConfirmationService {
             return new ConflictException("BOOKING_EXPIRED", "Booking " + booking.getId() + " has expired");
         }
         return new ConflictException("BOOKING_NOT_PENDING", "Booking " + booking.getId() + " is " + booking.getStatus());
+    }
+
+    private static ConflictException expired(Booking booking) {
+        return new ConflictException("BOOKING_EXPIRED", "Booking " + booking.getId() + " has expired");
+    }
+
+    private static boolean isStartedOrConfirmedBy(Booking booking, Long paymentId) {
+        return paymentId.equals(booking.getPaymentId())
+                && (booking.getStatus() == BookingStatus.PENDING || booking.getStatus() == BookingStatus.CONFIRMED);
     }
 
     private static boolean isConfirmedBy(Booking booking, Long paymentId) {

@@ -17,6 +17,7 @@ public class PaymentMapper {
                 payment.getProviderReference(),
                 payment.getFailureReason(),
                 payment.isBookingConfirmed(),
+                payment.isNeedsAttention(),
                 payment.getCreatedAt(),
                 payment.getUpdatedAt());
     }

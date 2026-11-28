@@ -36,8 +36,8 @@ public class Payment {
     @Column(nullable = false, length = 20)
     private PaymentStatus status;
 
-    /** Client-provided key; the same key always returns the same payment (UNIQUE). */
-    @Column(name = "idempotency_key", nullable = false, unique = true, length = 100)
+    /** Client-provided key; the same user with the same key always gets the same payment (UNIQUE(user_id, key)). */
+    @Column(name = "idempotency_key", nullable = false, length = 100)
     private String idempotencyKey;
 
     @Column(name = "provider_reference", length = 100)
@@ -49,6 +49,18 @@ public class Payment {
     /** True when booking-service confirmed the booking for this payment. */
     @Column(name = "booking_confirmed", nullable = false)
     private boolean bookingConfirmed;
+
+    /** Failed attempts of the current background step (confirm, refund, release, provider check). */
+    @Column(name = "retry_count", nullable = false)
+    private int retryCount;
+
+    /** When the recovery job should look at this payment again; null = nothing left to do. */
+    @Column(name = "next_retry_at")
+    private Instant nextRetryAt;
+
+    /** The background step gave up (too many attempts or a permanent error): a person must look at it. */
+    @Column(name = "needs_attention", nullable = false)
+    private boolean needsAttention;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -134,6 +146,22 @@ public class Payment {
 
     public void setBookingConfirmed(boolean bookingConfirmed) {
         this.bookingConfirmed = bookingConfirmed;
+    }
+
+    public int getRetryCount() {
+        return retryCount;
+    }
+
+    public Instant getNextRetryAt() {
+        return nextRetryAt;
+    }
+
+    public void setNextRetryAt(Instant nextRetryAt) {
+        this.nextRetryAt = nextRetryAt;
+    }
+
+    public boolean isNeedsAttention() {
+        return needsAttention;
     }
 
     public Instant getCreatedAt() {

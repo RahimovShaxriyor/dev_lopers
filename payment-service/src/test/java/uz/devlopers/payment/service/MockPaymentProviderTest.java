@@ -21,4 +21,14 @@ class MockPaymentProviderTest {
         assertThat(result.success()).isFalse();
         assertThat(result.failureReason()).isEqualTo("CARD_DECLINED");
     }
+
+    @Test
+    void sameKeyReturnsTheFirstResultAndStatusFindsIt() {
+        PaymentProvider.ChargeResult first = provider.charge(100L, "UZS", "tok_success", "k3");
+        PaymentProvider.ChargeResult again = provider.charge(100L, "UZS", MockPaymentProvider.DECLINED_TOKEN, "k3");
+
+        assertThat(again).isEqualTo(first);
+        assertThat(provider.status("k3")).contains(first);
+        assertThat(provider.status("never-sent")).isEmpty();
+    }
 }

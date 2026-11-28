@@ -18,6 +18,8 @@ public class SecurityConfig {
                 // anybody can read events (drafts only their organizer and admins, see EventService);
                 // only organizers and admins can create them, and change only their own
                 .requestMatchers(HttpMethod.GET, "/api/events", "/api/events/**").permitAll()
-                .requestMatchers("/api/events", "/api/events/**").hasAnyRole(Roles.ORGANIZER, Roles.ADMIN));
+                .requestMatchers("/api/events", "/api/events/**").hasAnyRole(Roles.ORGANIZER, Roles.ADMIN)
+                // event status and owner are read by seat-service (seats, holds) and ticket-service (scans)
+                .requestMatchers("/internal/events/**").access(ServiceSecurity.serviceClients("seat-service", "ticket-service")));
     }
 }

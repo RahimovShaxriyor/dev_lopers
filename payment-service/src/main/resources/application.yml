@@ -23,13 +23,23 @@ clients:
   booking-service:
     url: ${BOOKING_SERVICE_URL:http://localhost:8083}
   connect-timeout: PT2S
-  read-timeout: PT15S
+  # Longer than booking-service's own chain when confirming: sell (2+10s) + ticket (2+5s) + a new service token
+  # (2+5s) = 26s. A shorter timeout turned slow-but-successful confirmations into 503 + retries (ADR 0010).
+  read-timeout: PT30S
 
 payment:
-  confirmation-retry:
-    # How often charged-but-unconfirmed payments are retried, and how old they must be.
+  recovery:
+    # How often the recovery job looks for payments with background work due.
     interval: PT30S
-    min-age: PT30S
+    # Back-off of a failed background step: base-delay * 2^(attempt-1), at most max-delay.
+    # After max-attempts the payment is marked needs_attention (log marker NEEDS_ATTENTION).
+    base-delay: PT30S
+    max-delay: PT30M
+    max-attempts: 10
+    # A PENDING payment (no answer from the provider) is checked with the provider after pending-check-after;
+    # if the provider does not know it after pending-give-up-after, it never arrived and the payment is FAILED.
+    pending-check-after: PT1M
+    pending-give-up-after: PT10M
 
 security:
   jwt:

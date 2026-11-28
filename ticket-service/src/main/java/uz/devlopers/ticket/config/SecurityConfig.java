@@ -16,6 +16,8 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http, ServiceSecurity security) throws Exception {
         return security.build(http, rules -> rules
                 // checking a ticket at the entrance is staff work
-                .requestMatchers(HttpMethod.POST, "/api/tickets/validate").hasAnyRole(Roles.ORGANIZER, Roles.ADMIN));
+                .requestMatchers(HttpMethod.POST, "/api/tickets/validate").hasAnyRole(Roles.ORGANIZER, Roles.ADMIN)
+                // tickets are issued only by booking-service after a confirmed payment
+                .requestMatchers("/internal/tickets/**").access(ServiceSecurity.serviceClients("booking-service")));
     }
 }

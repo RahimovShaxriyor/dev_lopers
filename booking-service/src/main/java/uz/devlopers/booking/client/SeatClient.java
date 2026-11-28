@@ -43,6 +43,20 @@ public class SeatClient {
         }
     }
 
+    /** Moves the deadline of our own hold (same token). 409 if the hold was lost. */
+    public void extendHold(Long seatId, UUID holdToken, Instant heldUntil) {
+        try {
+            restClient.post()
+                    .uri("/internal/seats/{id}/extend", seatId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("holdToken", holdToken, "heldUntil", heldUntil))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException e) {
+            throw DownstreamErrors.translate(SERVICE, e);
+        }
+    }
+
     public void sell(Long seatId, UUID holdToken) {
         try {
             restClient.post()

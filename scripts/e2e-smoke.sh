@@ -10,7 +10,8 @@
 #           an event and seats (the other organizer cannot change it, add seats or check its tickets; drafts
 #           are hidden from others; status transitions are checked) -> user books, pays, gets a confirmed
 #           booking and a ticket -> organizer checks the QR code (once: a second scan is refused). Plus security checks (401/403, other user's data, forged token,
-#           refresh token rotation), idempotent payment replay, cancel, 10 parallel bookings of one seat
+#           refresh token rotation), idempotent payment replay, declined payment releases the booking,
+#           per-user idempotency keys, cancel, 10 parallel bookings of one seat
 #           (exactly one must win) and the login rate limit.
 set -euo pipefail
 
@@ -206,6 +207,22 @@ status=$(request POST "/api/bookings/$CANCEL_ID/cancel" "" "$BOB")
 expect_eq CANCELLED "$(body | jq -r .status)" "booking cancelled"
 status=$(request GET "/api/seats/$SEAT_3/availability")
 expect_eq true "$(body | jq -r .available)" "seat A-3 available again"
+
+echo "9b. Declined card: payment FAILED, the booking is released again (cancel works); keys are per user"
+status=$(request POST /api/bookings "{\"seatId\":$SEAT_3}" "$BOB")
+expect_eq 201 "$status" "booking created"
+DECLINED_BOOKING=$(body | jq -r .id)
+# bob sends the same Idempotency-Key as alice: a different user's key never returns or blocks her payment
+status=$(request POST /api/payments "{\"bookingId\":$DECLINED_BOOKING,\"cardToken\":\"tok_fail\"}" "$BOB" -H "Idempotency-Key: $PAY_KEY")
+expect_eq 201 "$status" "same key from another user creates a new payment"
+expect_eq FAILED "$(body | jq -r .status)" "declined payment status"
+expect_eq CARD_DECLINED "$(body | jq -r .failureReason)" "declined payment reason"
+[[ "$(body | jq -r .id)" != "$PAYMENT_ID" ]] && pass "not alice's payment" || fail "bob got alice's payment"
+status=$(request GET "/api/bookings/$DECLINED_BOOKING" "" "$BOB")
+expect_eq PENDING "$(body | jq -r .status)" "booking still payable after the decline"
+expect_eq null "$(body | jq -r .paymentId)" "failed payment released from the booking"
+status=$(request POST "/api/bookings/$DECLINED_BOOKING/cancel" "" "$BOB")
+expect_eq CANCELLED "$(body | jq -r .status)" "booking cancelled after the declined payment"
 
 echo "10. 10 parallel bookings of seat A-2 (alice and bob, 5 each)"
 for i in $(seq 1 10); do

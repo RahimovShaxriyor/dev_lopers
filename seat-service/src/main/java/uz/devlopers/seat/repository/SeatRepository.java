@@ -51,6 +51,25 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     int hold(@Param("seatId") Long seatId, @Param("token") UUID token, @Param("heldUntil") Instant heldUntil,
              @Param("expiredBefore") Instant expiredBefore, @Param("now") Instant now);
 
+    /**
+     * Moves the deadline of a hold that this token still owns (not expired beyond the grace period).
+     * Unlike {@link #hold}, it never takes a seat that was freed or given to someone else.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Seat s
+            set s.heldUntil = :heldUntil,
+                s.updatedAt = :now,
+                s.version = s.version + 1
+            where s.id = :seatId
+              and s.holdToken = :token
+              and s.status = uz.devlopers.seat.entity.SeatStatus.HELD
+              and s.heldUntil >= :expiredBefore
+            """)
+    int extendHold(@Param("seatId") Long seatId, @Param("token") UUID token, @Param("heldUntil") Instant heldUntil,
+                   @Param("expiredBefore") Instant expiredBefore, @Param("now") Instant now);
+
     /** Marks a held seat as sold. Only the holder (same token) can do it. Retrying is safe. */
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
