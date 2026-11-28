@@ -40,4 +40,17 @@ describe('errorMessage', () => {
     expect(errorMessage(new ApiError(418, 'SOMETHING_NEW', 'raw'), t)).toBe(ru['error.UNEXPECTED_ERROR']);
     expect(errorMessage(new Error('boom'), t)).toBe(ru['error.UNEXPECTED_ERROR']);
   });
+
+  it('has texts for the account protection codes of identity-service', async () => {
+    const { ApiError } = await import('../../api/ApiError');
+    const { errorMessage } = await import('./errorMessage');
+    for (const [status, code] of [
+      [403, 'ACCOUNT_BLOCKED'],
+      [429, 'ACCOUNT_LOCKED'],
+      [400, 'PASSWORD_TOO_COMMON'],
+      [400, 'INVALID_CURRENT_PASSWORD'],
+    ] as const) {
+      expect(errorMessage(new ApiError(status, code, 'raw'), t)).toBe(ru[`error.${code}`]);
+    }
+  });
 });

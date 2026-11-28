@@ -45,6 +45,8 @@ class JwtKeyConfigTest {
 
     private static IdentityProperties properties(String keyFile) {
         return new IdentityProperties(java.time.Duration.ofMinutes(15), java.time.Duration.ofDays(30),
-                java.time.Duration.ofMinutes(5), keyFile, new IdentityProperties.Admin("", ""), Map.of());
+                java.time.Duration.ofMinutes(5), keyFile, java.time.Duration.ofDays(90), 2,
+                new IdentityProperties.LoginLockout(5, java.time.Duration.ofMinutes(15)),
+                new IdentityProperties.Admin("", ""), Map.of());
     }
 }

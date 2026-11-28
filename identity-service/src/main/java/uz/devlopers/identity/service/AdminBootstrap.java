@@ -1,14 +1,19 @@
 package uz.devlopers.identity.service;
 
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 import uz.devlopers.common.exception.ConflictException;
+import uz.devlopers.identity.audit.AuditService;
 import uz.devlopers.identity.config.IdentityProperties;
+import uz.devlopers.identity.entity.AuditAction;
 import uz.devlopers.identity.entity.Role;
+import uz.devlopers.identity.entity.User;
 import uz.devlopers.identity.repository.UserRepository;
 
 /**
@@ -23,11 +28,14 @@ public class AdminBootstrap implements ApplicationRunner {
     private final IdentityProperties properties;
     private final UserRepository userRepository;
     private final AuthService authService;
+    private final AuditService auditService;
 
-    public AdminBootstrap(IdentityProperties properties, UserRepository userRepository, AuthService authService) {
+    public AdminBootstrap(IdentityProperties properties, UserRepository userRepository, AuthService authService,
+                          AuditService auditService) {
         this.properties = properties;
         this.userRepository = userRepository;
         this.authService = authService;
+        this.auditService = auditService;
     }
 
     @Override
@@ -41,7 +49,9 @@ public class AdminBootstrap implements ApplicationRunner {
             return;
         }
         try {
-            authService.createUser(admin.email(), admin.password(), EnumSet.of(Role.USER, Role.ADMIN));
+            User created = authService.createUser(admin.email(), admin.password(), EnumSet.of(Role.USER, Role.ADMIN));
+            auditService.record(null, AuditAction.ADMIN_BOOTSTRAP, created.getId(),
+                    Map.of("roles", List.of(Role.USER.name(), Role.ADMIN.name())));
             log.info("Initial administrator created");
         } catch (ConflictException e) {
             // another instance created it at the same moment

@@ -28,6 +28,25 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
             """)
     int markUsed(UUID id, Instant now);
 
+    /** Remembers which token replaced this one (the chain of a family, for investigations). */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update RefreshToken t set t.replacedBy = :successorId, t.version = t.version + 1 where t.id = :id")
+    int markReplaced(UUID id, UUID successorId);
+
+    /**
+     * Atomically takes one of the {@code maxReuses} extra tokens a just-used token may give inside the grace.
+     * Returns 1 only while the token was used after {@code graceStart} and has extra tokens left.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update RefreshToken t set t.graceReuses = t.graceReuses + 1, t.version = t.version + 1
+            where t.id = :id and t.usedAt >= :graceStart and t.graceReuses < :maxReuses
+              and t.revokedAt is null and t.expiresAt > :now
+            """)
+    int takeGraceReuse(UUID id, Instant graceStart, int maxReuses, Instant now);
+
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
@@ -35,6 +54,15 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
             where t.familyId = :familyId and t.revokedAt is null
             """)
     int revokeFamily(UUID familyId, Instant now);
+
+    /** Every session of the user ends (block, password change, fewer roles). */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update RefreshToken t set t.revokedAt = :now, t.version = t.version + 1
+            where t.userId = :userId and t.revokedAt is null
+            """)
+    int revokeAllOfUser(UUID userId, Instant now);
 
     @Transactional
     @Modifying

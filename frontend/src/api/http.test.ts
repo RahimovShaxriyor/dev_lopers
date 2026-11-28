@@ -60,6 +60,20 @@ describe('http client', () => {
     unsubscribe();
   });
 
+  it('ends the session when the account was blocked (403 ACCOUNT_BLOCKED on refresh)', async () => {
+    setAccessToken('old');
+    fakeBackend({
+      '/me': [{ status: 401, body: { code: 'INVALID_TOKEN' } }],
+      '/auth/refresh': [{ status: 403, body: { code: 'ACCOUNT_BLOCKED' } }],
+    });
+    const listener = vi.fn();
+    const unsubscribe = onSessionChange(listener);
+    await expect(request('/me')).rejects.toMatchObject({ status: 401 });
+    expect(listener).toHaveBeenCalledWith(false);
+    expect(hasAccessToken()).toBe(false);
+    unsubscribe();
+  });
+
   it('keeps the session when the refresh fails for a temporary reason (429, 5xx, network)', async () => {
     setAccessToken('old');
     fakeBackend({

@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasItems;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -33,6 +37,8 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import uz.devlopers.identity.TestcontainersConfiguration;
+import uz.devlopers.identity.entity.UserStatus;
+import uz.devlopers.identity.repository.UserRepository;
 
 /** Real PostgreSQL, real RS256 tokens: every request below goes through the real JWT checks. */
 @SpringBootTest(properties = {
@@ -54,6 +60,9 @@ class IdentityIntegrationTest {
 
     @Autowired
     private JwtEncoder jwtEncoder;
+
+    @Autowired
+    private UserRepository userRepository;
 
     @Test
     void registerLoginAndReadOwnProfile() throws Exception {
@@ -296,6 +305,227 @@ class IdentityIntegrationTest {
                 .andExpect(header().string("WWW-Authenticate", "Bearer error=\"invalid_token\""));
     }
 
+    // ---- identity hardening (stage 5) ----
+
+    @Test
+    void blockedUserCannotLogInOrRefreshAndUnblockRestoresLogin() throws Exception {
+        String email = randomEmail();
+        String userId = JsonPath.read(register(email, PASSWORD).andReturn().getResponse().getContentAsString(), "$.id");
+        String userTokens = login(email, PASSWORD).andReturn().getResponse().getContentAsString();
+        String adminAccess = adminAccess();
+
+        block(userId, JsonPath.read(userTokens, "$.accessToken")).andExpect(status().isForbidden());
+        block(userId, adminAccess)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("BLOCKED"));
+        block(userId, adminAccess).andExpect(status().isOk()); // twice is fine
+
+        login(email, PASSWORD)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_BLOCKED"));
+        // the block is told only to somebody who knows the password
+        login(email, "wrong-password")
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+        // the block revoked every session
+        refresh(JsonPath.read(userTokens, "$.refreshToken"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
+
+        String adminId = JsonPath.read(me(adminAccess).andReturn().getResponse().getContentAsString(), "$.id");
+        block(adminId, adminAccess)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CANNOT_BLOCK_SELF"));
+
+        mockMvc.perform(post("/api/users/{id}/unblock", userId).header("Authorization", "Bearer " + adminAccess))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+        login(email, PASSWORD).andExpect(status().isOk());
+        audit(adminAccess, "action=USER_BLOCKED&actor=" + adminId)
+                .andExpect(jsonPath("$.items[*].targetId", hasItem(userId)));
+        audit(adminAccess, "action=USER_UNBLOCKED&actor=" + adminId)
+                .andExpect(jsonPath("$.items[*].targetId", hasItem(userId)));
+    }
+
+    @Test
+    void refreshThatRacedWithTheBlockIsRefused() throws Exception {
+        String email = randomEmail();
+        String userId = JsonPath.read(register(email, PASSWORD).andReturn().getResponse().getContentAsString(), "$.id");
+        String refreshToken = JsonPath.read(login(email, PASSWORD).andReturn().getResponse().getContentAsString(),
+                "$.refreshToken");
+        // the status changed but the families were not revoked yet (another request in between)
+        var user = userRepository.findById(UUID.fromString(userId)).orElseThrow();
+        user.setStatus(UserStatus.BLOCKED);
+        userRepository.saveAndFlush(user);
+
+        refresh(refreshToken)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_BLOCKED"));
+    }
+
+    @Test
+    void fiveWrongPasswordsLockTheEmailAndUnknownEmailsGetTheSameAnswer() throws Exception {
+        String email = randomEmail();
+        register(email, PASSWORD).andExpect(status().isCreated());
+        String unknown = randomEmail();
+        for (int i = 0; i < 5; i++) {
+            login(email, "wrong-password-" + i).andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+            login(unknown, "wrong-password-" + i).andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+        }
+        // locked: even the right password is refused, and the answer is the same for the unknown e-mail
+        String known = login(email, PASSWORD)
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_LOCKED"))
+                .andReturn().getResponse().getContentAsString();
+        String other = login(unknown, PASSWORD)
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_LOCKED"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat((String) JsonPath.read(known, "$.detail")).isEqualTo(JsonPath.read(other, "$.detail"));
+
+        // another account is not affected; a successful login clears the count
+        String second = randomEmail();
+        register(second, PASSWORD);
+        for (int i = 0; i < 4; i++) {
+            login(second, "wrong").andExpect(status().isUnauthorized());
+        }
+        login(second, PASSWORD).andExpect(status().isOk());
+        for (int i = 0; i < 4; i++) {
+            login(second, "wrong").andExpect(status().isUnauthorized());
+        }
+        login(second, PASSWORD).andExpect(status().isOk());
+    }
+
+    @Test
+    void roleChangesAreAuditedAndADowngradeEndsTheSessions() throws Exception {
+        String email = randomEmail();
+        String userId = JsonPath.read(register(email, PASSWORD).andReturn().getResponse().getContentAsString(), "$.id");
+        String adminAccess = adminAccess();
+        String adminId = JsonPath.read(me(adminAccess).andReturn().getResponse().getContentAsString(), "$.id");
+        updateRoles(userId, adminAccess, "[\"ORGANIZER\"]").andExpect(status().isOk());
+
+        String organizerTokens = login(email, PASSWORD).andReturn().getResponse().getContentAsString();
+        // an upgrade keeps the sessions (tested above); taking a role away ends them
+        updateRoles(userId, adminAccess, "[\"USER\"]").andExpect(status().isOk());
+        refresh(JsonPath.read(organizerTokens, "$.refreshToken")).andExpect(status().isUnauthorized());
+
+        audit(adminAccess, "action=ROLES_CHANGED&actor=" + adminId + "&size=100")
+                .andExpect(status().isOk())
+                // upgrade: nothing revoked; downgrade: the organizer's session revoked
+                .andExpect(jsonPath("$.items[?(@.targetId == '" + userId + "')].details.revokedTokens", hasItems(0, 1)))
+                .andExpect(jsonPath("$.items[?(@.targetId == '" + userId + "')].details.from[*]", hasItem("ORGANIZER")))
+                .andExpect(jsonPath("$.items[0].actorId").value(adminId))
+                .andExpect(jsonPath("$.items[0].targetType").value("USER"))
+                .andExpect(jsonPath("$.items[0].createdAt").exists())
+                .andExpect(jsonPath("$.totalElements").isNumber());
+        // the admin created at startup is in the log too
+        audit(adminAccess, "action=ADMIN_BOOTSTRAP")
+                .andExpect(jsonPath("$.items[0].targetId").value(adminId))
+                .andExpect(jsonPath("$.items[0].actorId").doesNotExist());
+
+        // only for admins; a bad filter gets a fixed text, the parameter name is in "errors"
+        String userAccess = JsonPath.read(login(email, PASSWORD).andReturn().getResponse().getContentAsString(),
+                "$.accessToken");
+        audit(userAccess, "").andExpect(status().isForbidden());
+        audit(adminAccess, "actor=not-a-uuid")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                .andExpect(jsonPath("$.detail").value("A request parameter has an invalid value"))
+                .andExpect(jsonPath("$.detail", not(containsString("java"))))
+                .andExpect(jsonPath("$.errors.actor").exists());
+        audit(adminAccess, "size=101").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void anAdminWhoWasDemotedOrBlockedCannotUseTheOldTokenForAdminActions() throws Exception {
+        String adminAccess = adminAccess();
+        String email = randomEmail();
+        String secondAdminId = JsonPath.read(register(email, PASSWORD).andReturn().getResponse().getContentAsString(),
+                "$.id");
+        updateRoles(secondAdminId, adminAccess, "[\"ADMIN\"]").andExpect(status().isOk());
+        String secondAdmin = JsonPath.read(login(email, PASSWORD).andReturn().getResponse().getContentAsString(),
+                "$.accessToken");
+        String victimId = JsonPath.read(register(randomEmail(), PASSWORD).andReturn().getResponse()
+                .getContentAsString(), "$.id");
+        block(victimId, secondAdmin).andExpect(status().isOk()); // a real admin can
+
+        // demoted: the access token still says ADMIN, the database does not
+        updateRoles(secondAdminId, adminAccess, "[\"USER\"]").andExpect(status().isOk());
+        String adminId = JsonPath.read(me(adminAccess).andReturn().getResponse().getContentAsString(), "$.id");
+        block(adminId, secondAdmin)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        updateRoles(secondAdminId, secondAdmin, "[\"ADMIN\"]").andExpect(status().isForbidden());
+
+        // blocked admin: ACCOUNT_BLOCKED for admin actions with the old token
+        updateRoles(secondAdminId, adminAccess, "[\"ADMIN\"]").andExpect(status().isOk());
+        String again = JsonPath.read(login(email, PASSWORD).andReturn().getResponse().getContentAsString(),
+                "$.accessToken");
+        block(secondAdminId, adminAccess).andExpect(status().isOk());
+        mockMvc.perform(post("/api/users/{id}/unblock", victimId).header("Authorization", "Bearer " + again))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_BLOCKED"));
+    }
+
+    @Test
+    void commonPasswordsAreRefused() throws Exception {
+        for (String password : List.of("password1", "Qwerty123", "iloveyou1")) {
+            register(randomEmail(), password)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("PASSWORD_TOO_COMMON"));
+        }
+    }
+
+    @Test
+    void changePasswordNeedsTheCurrentOneAndEndsEveryOtherSession() throws Exception {
+        String email = randomEmail();
+        String userId = JsonPath.read(register(email, PASSWORD).andReturn().getResponse().getContentAsString(), "$.id");
+        String phone = login(email, PASSWORD).andReturn().getResponse().getContentAsString();
+        String laptop = login(email, PASSWORD).andReturn().getResponse().getContentAsString();
+        String access = JsonPath.read(laptop, "$.accessToken");
+
+        changePassword(null, PASSWORD, "brand-new-password-7").andExpect(status().isUnauthorized());
+        changePassword(access, "not-my-password", "brand-new-password-7")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_CURRENT_PASSWORD"));
+        changePassword(access, PASSWORD, "password1")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("PASSWORD_TOO_COMMON"));
+        changePassword(access, PASSWORD, "short")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("PASSWORD_TOO_SHORT"));
+
+        String fresh = changePassword(access, PASSWORD, "brand-new-password-7")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").exists())
+                .andReturn().getResponse().getContentAsString();
+        refresh(JsonPath.read(phone, "$.refreshToken")).andExpect(status().isUnauthorized());
+        refresh(JsonPath.read(laptop, "$.refreshToken")).andExpect(status().isUnauthorized());
+        refresh(JsonPath.read(fresh, "$.refreshToken")).andExpect(status().isOk()); // this device stays logged in
+        login(email, PASSWORD).andExpect(status().isUnauthorized());
+        login(email, "brand-new-password-7").andExpect(status().isOk());
+        audit(adminAccess(), "action=PASSWORD_CHANGED&actor=" + userId)
+                .andExpect(jsonPath("$.items[0].targetId").value(userId))
+                .andExpect(jsonPath("$.items[0].details.revokedTokens").value(2));
+    }
+
+    @Test
+    void wrongCurrentPasswordsCountTowardsTheLockout() throws Exception {
+        String email = randomEmail();
+        register(email, PASSWORD);
+        String access = JsonPath.read(login(email, PASSWORD).andReturn().getResponse().getContentAsString(),
+                "$.accessToken");
+        for (int i = 0; i < 5; i++) {
+            changePassword(access, "guess-" + i, "brand-new-password-7").andExpect(status().isBadRequest());
+        }
+        changePassword(access, PASSWORD, "brand-new-password-7")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_LOCKED"));
+        login(email, PASSWORD).andExpect(jsonPath("$.code").value("ACCOUNT_LOCKED"));
+    }
+
     // ---- helpers ----
 
     /** Valid claims by default; the test changes one of them. */
@@ -317,6 +547,28 @@ class IdentityIntegrationTest {
         var request = get("/api/users/me");
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
+        }
+        return mockMvc.perform(request);
+    }
+
+    private String adminAccess() throws Exception {
+        return JsonPath.read(login("admin@example.com", "admin-password-1")
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.accessToken");
+    }
+
+    private ResultActions block(String userId, String accessToken) throws Exception {
+        return mockMvc.perform(post("/api/users/{id}/block", userId).header("Authorization", "Bearer " + accessToken));
+    }
+
+    private ResultActions audit(String accessToken, String query) throws Exception {
+        return mockMvc.perform(get("/api/admin/audit?" + query).header("Authorization", "Bearer " + accessToken));
+    }
+
+    private ResultActions changePassword(String accessToken, String current, String next) throws Exception {
+        var request = post("/api/auth/change-password").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentPassword\":\"" + current + "\",\"newPassword\":\"" + next + "\"}");
+        if (accessToken != null) {
+            request.header("Authorization", "Bearer " + accessToken);
         }
         return mockMvc.perform(request);
     }

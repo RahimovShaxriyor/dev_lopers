@@ -33,6 +33,14 @@ identity:
   private-key-file: ${JWT_PRIVATE_KEY_FILE:}
   # A refresh token used again within this time is a parallel refresh of the same browser, not a theft
   refresh-reuse-grace: PT5S
+  # ...but one token gives at most this many extra tokens inside the grace; one more use = theft (family revoked)
+  refresh-grace-max-reuses: 2
+  # a login (refresh token family) lives at most this long, however often it is refreshed
+  refresh-family-max-age: P90D
+  # wrong passwords for one e-mail (known or not): 5 in a row -> the e-mail is locked for 15 minutes (ACCOUNT_LOCKED)
+  login-lockout:
+    max-failures: 5
+    lock-duration: PT15M
   refresh-cookie:
     # true = the cookie is sent only over HTTPS. Browsers treat http://localhost as secure, so local runs work.
     secure: ${REFRESH_COOKIE_SECURE:true}

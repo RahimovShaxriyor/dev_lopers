@@ -8,22 +8,37 @@ import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import uz.devlopers.common.exception.ApiException;
 import uz.devlopers.common.exception.ConflictException;
 import uz.devlopers.common.exception.UnauthorizedException;
+import uz.devlopers.common.security.CurrentUser;
+import uz.devlopers.identity.audit.AuditService;
+import uz.devlopers.identity.audit.ClientIp;
 import uz.devlopers.identity.config.IdentityProperties;
+import uz.devlopers.identity.dto.ChangePasswordRequest;
 import uz.devlopers.identity.dto.LoginRequest;
 import uz.devlopers.identity.dto.RegisterRequest;
 import uz.devlopers.identity.dto.TokenResponse;
 import uz.devlopers.identity.dto.UserResponse;
+import uz.devlopers.identity.entity.AuditAction;
 import uz.devlopers.identity.entity.Role;
 import uz.devlopers.identity.entity.User;
+import uz.devlopers.identity.entity.UserStatus;
 import uz.devlopers.identity.repository.UserRepository;
 
 @Service
 public class AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -31,23 +46,30 @@ public class AuthService {
     private final AccessTokenIssuer accessTokenIssuer;
     private final RefreshTokenService refreshTokenService;
     private final UserMapper userMapper;
+    private final LoginLockout loginLockout;
+    private final AuditService auditService;
     private final IdentityProperties properties;
     private final Clock clock;
+    private final TransactionTemplate transaction;
     /** Checked when the e-mail is unknown, so "no such user" takes as long as "wrong password". */
     private final String dummyHash;
 
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder,
                        PasswordPolicy passwordPolicy, AccessTokenIssuer accessTokenIssuer,
                        RefreshTokenService refreshTokenService, UserMapper userMapper,
-                       IdentityProperties properties, Clock clock) {
+                       LoginLockout loginLockout, AuditService auditService,
+                       IdentityProperties properties, Clock clock, PlatformTransactionManager transactionManager) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.passwordPolicy = passwordPolicy;
         this.accessTokenIssuer = accessTokenIssuer;
         this.refreshTokenService = refreshTokenService;
         this.userMapper = userMapper;
+        this.loginLockout = loginLockout;
+        this.auditService = auditService;
         this.properties = properties;
         this.clock = clock;
+        this.transaction = new TransactionTemplate(transactionManager);
         this.dummyHash = passwordEncoder.encode("dummy-password-for-timing");
     }
 
@@ -79,23 +101,87 @@ public class AuthService {
         }
     }
 
-    /** The same answer for an unknown e-mail and a wrong password: nobody can find out who is registered. */
+    /**
+     * The same answer for an unknown e-mail and a wrong password: nobody can find out who is registered.
+     * Wrong passwords are counted per e-mail (also unknown ones) and lock it for a while (ACCOUNT_LOCKED).
+     * Whether the account is blocked is told only after the right password.
+     */
     public TokenResponse login(LoginRequest request) {
-        Optional<User> user = userRepository.findByEmail(normalizeEmail(request.email()));
+        String email = normalizeEmail(request.email());
+        String emailHash = LoginLockout.emailHash(email);
+        try {
+            loginLockout.beginAttempt(emailHash);
+        } catch (ApiException e) {
+            logFailure(emailHash, "locked");
+            throw e;
+        }
+        Optional<User> user = userRepository.findByEmail(email);
         String hash = user.map(User::getPasswordHash).orElse(dummyHash);
         boolean passwordMatches = passwordEncoder.matches(request.password(), hash);
         if (user.isEmpty() || !passwordMatches) {
+            logFailure(emailHash, "bad_credentials"); // already counted by beginAttempt
             throw new UnauthorizedException("INVALID_CREDENTIALS", "Invalid e-mail or password");
+        }
+        loginLockout.clear(emailHash);
+        if (user.get().getStatus() == UserStatus.BLOCKED) {
+            logFailure(emailHash, "blocked");
+            throw accountBlocked();
         }
         return tokens(user.get(), refreshTokenService.startFamily(user.get().getId()));
     }
 
-    /** New access token + new refresh token. The roles are read again, so role changes apply here. */
+    /**
+     * New access token + new refresh token. The roles and the status are read again, so role changes apply here
+     * and a blocked user gets no new tokens (block also revokes all families; this check covers a refresh that
+     * raced with the block).
+     */
     public TokenResponse refresh(String refreshToken) {
         RefreshTokenService.Rotation rotation = refreshTokenService.rotate(refreshToken)
                 .orElseThrow(AuthService::invalidRefreshToken);
         User user = userRepository.findById(rotation.userId()).orElseThrow(AuthService::invalidRefreshToken);
+        if (user.getStatus() == UserStatus.BLOCKED) {
+            refreshTokenService.revokeAllOfUser(user.getId());
+            throw accountBlocked();
+        }
         return tokens(user, rotation.newToken());
+    }
+
+    /**
+     * Changes the password of the logged-in user. The current password is required (a stolen access token alone is
+     * not enough); wrong current passwords count towards the lockout of the e-mail like wrong logins. Every refresh
+     * token family of the user is revoked (all devices are logged out) and this device gets a new family.
+     * The checks run outside the transaction (a counted failure must stay counted); the change itself (password,
+     * revocation, audit entry, new family) is one transaction.
+     */
+    public TokenResponse changePassword(CurrentUser currentUser, ChangePasswordRequest request) {
+        User user = parseUuid(currentUser.id()).flatMap(userRepository::findById)
+                .orElseThrow(() -> new UnauthorizedException("UNAUTHORIZED", "Authentication required"));
+        if (user.getStatus() == UserStatus.BLOCKED) {
+            throw accountBlocked();
+        }
+        String emailHash = LoginLockout.emailHash(user.getEmail());
+        loginLockout.beginAttempt(emailHash);
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
+            logFailure(emailHash, "wrong_current_password");
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_CURRENT_PASSWORD", "The current password is wrong");
+        }
+        passwordPolicy.check(request.newPassword());
+        loginLockout.clear(emailHash);
+        String newHash = passwordEncoder.encode(request.newPassword());
+        return transaction.execute(status -> {
+            User fresh = userRepository.findById(user.getId())
+                    .orElseThrow(() -> new UnauthorizedException("UNAUTHORIZED", "Authentication required"));
+            if (fresh.getStatus() == UserStatus.BLOCKED) {
+                throw accountBlocked(); // blocked meanwhile (a block committed later fails on the version instead)
+            }
+            fresh.setPasswordHash(newHash);
+            fresh.setUpdatedAt(clock.instant());
+            userRepository.saveAndFlush(fresh);
+            int revoked = refreshTokenService.revokeAllOfUser(fresh.getId());
+            auditService.record(fresh.getId(), AuditAction.PASSWORD_CHANGED, fresh.getId(),
+                    Map.of("revokedTokens", revoked));
+            return tokens(fresh, refreshTokenService.startFamily(fresh.getId()));
+        });
     }
 
     public void logout(String refreshToken) {
@@ -122,6 +208,23 @@ public class AuthService {
 
     public static String normalizeEmail(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static void logFailure(String emailHash, String reason) {
+        log.warn("login_failed emailHash={} ip={} reason={}", LoginLockout.shortHash(emailHash), ClientIp.current(),
+                reason);
+    }
+
+    private static Optional<UUID> parseUuid(String id) {
+        try {
+            return Optional.of(UUID.fromString(id));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty(); // service tokens have "service:..." as subject
+        }
+    }
+
+    private static ApiException accountBlocked() {
+        return new ApiException(HttpStatus.FORBIDDEN, "ACCOUNT_BLOCKED", "This account is blocked");
     }
 
     private static ConflictException emailTaken() {

@@ -53,7 +53,7 @@ spring:
             - id: identity-service
               uri: ${IDENTITY_SERVICE_URL:http://localhost:8086}
               predicates:
-                - Path=/api/auth/**,/api/users,/api/users/**
+                - Path=/api/auth/**,/api/users,/api/users/**,/api/admin/audit,/api/admin/audit/**
             - id: event-service
               uri: ${EVENT_SERVICE_URL:http://localhost:8081}
               predicates:
@@ -79,6 +79,7 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       # Short timeouts: if Redis is down, requests pass without rate limiting instead of waiting
+      # (except /api/auth/**: an in-memory limit of this instance is used then)
       timeout: 500ms
       connect-timeout: 500ms
 

@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import uz.devlopers.common.exception.DownstreamErrors;
 import uz.devlopers.common.exception.NotFoundException;
 import uz.devlopers.common.exception.ServiceUnavailableException;
 import uz.devlopers.ticket.dto.EventSummary;
@@ -31,8 +32,7 @@ public class EventClient {
         } catch (HttpClientErrorException.NotFound e) {
             throw new NotFoundException("EVENT_NOT_FOUND", "Event " + eventId + " not found");
         } catch (RestClientException e) {
-            throw new ServiceUnavailableException("EVENT_SERVICE_UNAVAILABLE",
-                    "event-service is not available: " + e.getMessage());
+            throw DownstreamErrors.unavailable("event-service", e);
         }
     }
 }

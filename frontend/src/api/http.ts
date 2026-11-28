@@ -62,8 +62,8 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
 /**
  * Uses the refresh cookie to get a new access token. Returns false if that did not work.
- * Only a real "no valid session" answer (401) ends the session; a network error, 429 or 5xx keeps it,
- * so a short outage does not log the visitor out in the middle of a purchase.
+ * Only a real "no valid session" answer ends the session (401, or 403 ACCOUNT_BLOCKED: the account was blocked);
+ * a network error, 429 or 5xx keeps it, so a short outage does not log the visitor out in the middle of a purchase.
  */
 export function refreshSession(): Promise<boolean> {
   refreshing ??= (async () => {
@@ -76,7 +76,7 @@ export function refreshSession(): Promise<boolean> {
       accessToken = tokens.accessToken;
       return true;
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
+      if (error instanceof ApiError && (error.status === 401 || error.code === 'ACCOUNT_BLOCKED')) {
         const hadSession = accessToken !== null;
         accessToken = null;
         if (hadSession) {

@@ -83,8 +83,13 @@ export interface TokenDto {
   expiresIn: number;
 }
 
+/** BLOCKED: login and refresh are refused (ACCOUNT_BLOCKED). */
+export type UserStatus = 'ACTIVE' | 'BLOCKED';
+
 export interface UserDto {
   id: string;
   email: string;
   roles: string[];
+  /** Optional: older backends do not send it. */
+  status?: UserStatus;
 }

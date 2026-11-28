@@ -16,3 +16,4 @@
 | [0009](0009-web-frontend.md) | Веб-сайт: дизайн Immersive, тот же домен через nginx, refresh-токен в HttpOnly cookie | Принято |
 | [0010](0010-payment-reliability.md) | Надёжность оплаты: двухфазный старт, сверка PENDING, REFUND_PENDING, back-off, allow-list `/internal/**` | Принято (этап 3 аудита) |
 | [0011](0011-refunds-and-event-cancellation.md) | Возврат брони, отмена мероприятия без брокера (опрос event-service), лимит 10 неоплаченных мест | Принято (этап 4 аудита) |
+| [0012](0012-identity-hardening.md) | Защита аккаунтов: блокировка, lockout по e-mail, fallback-лимит `/api/auth`, audit log, grace refresh ≤2, семья ≤90 дней, частые пароли, change-password, ошибки без внутренних адресов | Принято (этап 5 аудита) |

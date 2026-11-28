@@ -1,8 +1,10 @@
 package uz.devlopers.gateway.filter;
 
 import java.net.InetSocketAddress;
+import java.time.Clock;
 import java.util.function.Supplier;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.cloud.gateway.filter.ratelimit.RateLimiter;
 import org.springframework.cloud.gateway.filter.ratelimit.RedisRateLimiter;
 import org.springframework.cloud.gateway.support.ipresolver.RemoteAddressResolver;
 import org.springframework.cloud.gateway.support.ipresolver.XForwardedRemoteAddressResolver;
@@ -18,7 +20,8 @@ import uz.devlopers.gateway.exception.ProblemResponses;
  * Rate limiting with Spring Cloud Gateway's {@link RedisRateLimiter} (token bucket in Redis, so the limit
  * is shared by all gateway instances). Over the limit: 429 with code RATE_LIMITED and Retry-After.
  * If Redis is down, RedisRateLimiter lets requests through (fail-open): a Redis problem must not stop all
- * traffic. This is tested.
+ * traffic. The exception is /api/auth/** (password guessing): while Redis is down, that bucket falls back to an
+ * in-memory limiter of this gateway instance with the same numbers ({@link LocalTokenBuckets}). Both are tested.
  */
 @Component
 @EnableConfigurationProperties(RateLimitProperties.class)
@@ -31,10 +34,17 @@ public class RateLimits {
     private final RedisRateLimiter rateLimiter;
     private final ProblemResponses problems;
     private final RemoteAddressResolver addressResolver;
+    private final LocalTokenBuckets authFallback;
 
     public RateLimits(RedisRateLimiter rateLimiter, RateLimitProperties properties, ProblemResponses problems) {
         this.rateLimiter = rateLimiter;
         this.problems = problems;
+        this.authFallback = new LocalTokenBuckets(properties.auth(), Clock.systemUTC());
+        if (!rateLimiter.isIncludeHeaders()) {
+            // the Redis failure is recognised by the "remaining" header; without it /api/auth/** would be unlimited
+            throw new IllegalStateException("RedisRateLimiter headers must stay on (include-headers=true): "
+                    + "the /api/auth/** fallback limit depends on them");
+        }
         this.addressResolver = properties.trustedProxies() > 0
                 ? XForwardedRemoteAddressResolver.maxTrustedIndex(properties.trustedProxies())
                 : new RemoteAddressResolver() { };
@@ -59,13 +69,25 @@ public class RateLimits {
     public Mono<Void> check(ServerWebExchange exchange, String bucket, String key, Supplier<Mono<Void>> next) {
         return rateLimiter.isAllowed(bucket, bucket + ":" + key).flatMap(response -> {
             response.getHeaders().forEach((name, value) -> exchange.getResponse().getHeaders().set(name, value));
-            if (response.isAllowed()) {
+            boolean allowed = response.isAllowed();
+            if (AUTH.equals(bucket) && redisFailed(response, rateLimiter.getRemainingHeader())) {
+                allowed = authFallback.tryAcquire(key);
+            }
+            if (allowed) {
                 return next.get();
             }
             exchange.getResponse().getHeaders().set("Retry-After", "1");
             return problems.write(exchange, HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED",
                     "Too many requests, please slow down");
         });
+    }
+
+    /**
+     * RedisRateLimiter answers "allowed, -1 tokens left" when it could not reach Redis (its fail-open path);
+     * a real answer never has fewer than 0 tokens left.
+     */
+    private static boolean redisFailed(RateLimiter.Response response, String remainingHeader) {
+        return "-1".equals(response.getHeaders().get(remainingHeader));
     }
 
     /**

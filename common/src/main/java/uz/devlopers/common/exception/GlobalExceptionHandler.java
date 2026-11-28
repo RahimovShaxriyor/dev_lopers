@@ -34,8 +34,13 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    /** 5xx business errors (a downstream service is down) are logged: the client sees only the code and a short text. */
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ProblemDetail> handleApi(ApiException ex, HttpServletRequest request) {
+        if (ex.getStatus().is5xxServerError()) {
+            log.warn("{} {} -> {} {}: {}", request.getMethod(), request.getRequestURI(), ex.getStatus().value(),
+                    ex.getCode(), ex.getMessage());
+        }
         return build(ex.getStatus(), ex.getCode(), ex.getMessage(), request, null);
     }
 
@@ -66,17 +71,36 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Request validation failed", request, errors);
     }
 
-    @ExceptionHandler({
-            HttpMessageNotReadableException.class,
-            MissingRequestHeaderException.class,
-            MissingServletRequestParameterException.class,
-            MethodArgumentTypeMismatchException.class
-    })
-    public ResponseEntity<ProblemDetail> handleBadRequest(Exception ex, HttpServletRequest request) {
-        String detail = ex instanceof HttpMessageNotReadableException
-                ? "Malformed JSON request body"
-                : ex.getMessage();
-        return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", detail, request, null);
+    /**
+     * Fixed texts only: the framework messages name Java types and internal details ("Failed to convert value of
+     * type 'java.lang.String' to required type 'java.util.UUID'..."). The parameter or header name goes into
+     * {@code errors}.
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ProblemDetail> handleUnreadable(HttpMessageNotReadableException ex,
+                                                          HttpServletRequest request) {
+        return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Malformed JSON request body", request, null);
+    }
+
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    public ResponseEntity<ProblemDetail> handleMissingHeader(MissingRequestHeaderException ex,
+                                                             HttpServletRequest request) {
+        return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "A required request header is missing", request,
+                Map.of(ex.getHeaderName(), "is required"));
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ProblemDetail> handleMissingParameter(MissingServletRequestParameterException ex,
+                                                                HttpServletRequest request) {
+        return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "A required request parameter is missing", request,
+                Map.of(ex.getParameterName(), "is required"));
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ProblemDetail> handleTypeMismatch(MethodArgumentTypeMismatchException ex,
+                                                            HttpServletRequest request) {
+        return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "A request parameter has an invalid value", request,
+                Map.of(ex.getName(), "has an invalid value"));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)

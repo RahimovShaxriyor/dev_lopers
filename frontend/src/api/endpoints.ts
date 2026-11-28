@@ -15,6 +15,16 @@ export const api = {
     }),
   logout: () => request<undefined>('/auth/logout', { method: 'POST', headers: REFRESH_MODE_HEADER, auth: false }),
   me: () => request<UserDto>('/users/me'),
+  /**
+   * Needs the current password. Every other session ends; this one gets new tokens (refresh token in the cookie).
+   * Errors: INVALID_CURRENT_PASSWORD, PASSWORD_TOO_SHORT/LONG/COMMON (400), ACCOUNT_LOCKED (429).
+   */
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<TokenDto>('/auth/change-password', {
+      method: 'POST',
+      body: { currentPassword, newPassword },
+      headers: REFRESH_MODE_HEADER,
+    }),
 
   /* ---------- catalogue (open without login) ---------- */
   /** The 100 nearest published events (the catalogue page shows one page). */

@@ -67,6 +67,7 @@ class ApiGatewayRoutingTest {
             send(exchange, 200, TestTokens.jwks());
         });
         fakeServices.createContext("/api/auth", exchange -> send(exchange, 200, "{" + seenHeaders(exchange) + "}"));
+        fakeServices.createContext("/api/admin/audit", exchange -> send(exchange, 200, "{" + seenHeaders(exchange) + "}"));
         fakeServices.createContext("/api/events", exchange -> {
             boolean found = exchange.getRequestURI().getPath().equals("/api/events/1");
             send(exchange, found ? 200 : 404, found
@@ -111,6 +112,31 @@ class ApiGatewayRoutingTest {
                 .jsonPath("$.title").isEqualTo("Jazz")
                 .jsonPath("$.seenUser").isEqualTo("null")
                 .jsonPath("$.seenRoles").isEqualTo("null");
+    }
+
+    @Test
+    void clientIpHeaderIsSetByTheGatewayNotByTheClient() {
+        webTestClient.get().uri("/api/events/1").header("X-Client-Ip", "6.6.6.6")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.seenClientIp").isEqualTo("127.0.0.1");
+    }
+
+    @Test
+    void auditLogIsRoutedToIdentityServiceAndNeedsAToken() {
+        webTestClient.get().uri("/api/admin/audit").exchange().expectStatus().isUnauthorized();
+        webTestClient.get().uri("/api/admin/audit?page=0")
+                .header("Authorization", "Bearer " + TestTokens.user("admin-1", "USER", "ADMIN"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.seenUser").isEqualTo("admin-1");
+        // only the audit log is routed: other /api/admin paths are not
+        webTestClient.get().uri("/api/admin/other")
+                .header("Authorization", "Bearer " + TestTokens.user("admin-1", "USER", "ADMIN"))
+                .exchange()
+                .expectStatus().isNotFound();
     }
 
     @Test
@@ -289,7 +315,8 @@ class ApiGatewayRoutingTest {
         var headers = exchange.getRequestHeaders();
         return "\"seenUser\":\"" + headers.getFirst("X-User-Id") + "\","
                 + "\"seenRoles\":\"" + headers.getFirst("X-User-Roles") + "\","
-                + "\"seenAuthorization\":\"" + (headers.getFirst("Authorization") != null ? "present" : "absent") + "\"";
+                + "\"seenAuthorization\":\"" + (headers.getFirst("Authorization") != null ? "present" : "absent") + "\","
+                + "\"seenClientIp\":\"" + headers.getFirst("X-Client-Ip") + "\"";
     }
 
     private static void send(HttpExchange exchange, int status, String body) throws IOException {

@@ -26,6 +26,10 @@ public class RefreshToken {
     @Column(name = "token_hash", nullable = false, unique = true, length = 64)
     private String tokenHash;
 
+    /** When the family was started (the login). Copied to every token of the family; limits its whole life. */
+    @Column(name = "family_created_at", nullable = false, updatable = false)
+    private Instant familyCreatedAt;
+
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
@@ -38,6 +42,14 @@ public class RefreshToken {
 
     @Column(name = "revoked_at")
     private Instant revokedAt;
+
+    /** The token this one was exchanged for (set by the first, normal rotation). */
+    @Column(name = "replaced_by")
+    private UUID replacedBy;
+
+    /** Extra tokens given for this token inside the reuse grace (parallel tabs); bounded, see RefreshTokenService. */
+    @Column(name = "grace_reuses", nullable = false)
+    private int graceReuses;
 
     @Version
     private Long version;
@@ -74,6 +86,14 @@ public class RefreshToken {
         this.tokenHash = tokenHash;
     }
 
+    public Instant getFamilyCreatedAt() {
+        return familyCreatedAt;
+    }
+
+    public void setFamilyCreatedAt(Instant familyCreatedAt) {
+        this.familyCreatedAt = familyCreatedAt;
+    }
+
     public Instant getExpiresAt() {
         return expiresAt;
     }
@@ -96,6 +116,14 @@ public class RefreshToken {
 
     public Instant getRevokedAt() {
         return revokedAt;
+    }
+
+    public UUID getReplacedBy() {
+        return replacedBy;
+    }
+
+    public int getGraceReuses() {
+        return graceReuses;
     }
 
     public Long getVersion() {

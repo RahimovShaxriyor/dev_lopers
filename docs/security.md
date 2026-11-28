@@ -24,13 +24,23 @@ sequenceDiagram
     S->>S: проверяет токен, нужна роль SERVICE
 ```
 
-- **Пароли:** BCrypt, от 8 символов, не больше 72 байт (ограничение BCrypt). На неизвестный e-mail и на неверный
-  пароль — одинаковый ответ `401 INVALID_CREDENTIALS` и одинаковое время ответа.
+- **Пароли:** BCrypt, от 8 символов, не больше 72 байт (ограничение BCrypt), не из списка ~2100 самых частых
+  (`400 PASSWORD_TOO_COMMON`). На неизвестный e-mail и на неверный пароль — одинаковый ответ
+  `401 INVALID_CREDENTIALS` и одинаковое время ответа. Смена пароля: `POST /api/auth/change-password` (нужен
+  текущий пароль; все сессии завершаются). «Забыли пароль» нет (нужен SMTP, отложено).
+- **Lockout:** 5 неверных паролей подряд для одного e-mail (в том числе несуществующего) → 15 минут
+  `429 ACCOUNT_LOCKED`, даже с верным паролем; ответ одинаковый для любого e-mail. В лог пишется
+  `login_failed emailHash=… ip=… reason=…` (без e-mail и пароля). ADR 0012.
+- **Блокировка:** `POST /api/users/{id}/block|unblock` (`ADMIN`) — вход и refresh отказывают `403 ACCOUNT_BLOCKED`,
+  все refresh-сессии отзываются; выданный access token живёт до своего `exp` (≤ 15 минут).
+- **Audit log:** смены ролей, блокировки, смена пароля, кража refresh-токена, создание первого админа —
+  `GET /api/admin/audit` (`ADMIN`).
 - **Access token (JWT RS256):** `iss`, `aud`, `sub` (id пользователя, UUID), `iat`, `exp`, `jti`, `roles`.
   Персональных данных (e-mail) в токене нет. Токен без `exp`, с чужим `iss`/`aud`, просроченный (допуск 60 с)
   или с неверной подписью отклоняется: `401 INVALID_TOKEN`.
 - **Refresh token:** ротация при каждом использовании. Повторное использование старого токена отзывает все
-  токены этой сессии (семьи). `POST /api/auth/logout` отзывает семью.
+  токены этой сессии (семьи). `POST /api/auth/logout` отзывает семью. Семья живёт не больше 90 дней от входа.
+  Понижение роли, блокировка и смена пароля отзывают все семьи пользователя.
 - **Роли:** `USER` (все), `ORGANIZER` (мероприятия, места, проверка билетов), `ADMIN` (всё + назначение ролей),
   `SERVICE` (только сервисы, только `/internal/**`).
 - **Владелец мероприятия:** у мероприятия есть `organizer_id` (кто создал). Менять мероприятие, добавлять места и
@@ -50,10 +60,14 @@ sequenceDiagram
   - с валидным токеном — ещё и по пользователю.
 
   Превышение — `429 RATE_LIMITED` + `Retry-After: 1`. При недоступном Redis запросы проходят (fail-open)
-  с задержкой до 0,5 с.
+  с задержкой до 0,5 с — кроме `/api/auth/**`: для него gateway включает локальный in-memory лимит с теми же
+  числами (на экземпляр gateway).
 - **JWKS:** ключи кэшируются. При незнакомом `kid` они перечитываются не чаще двух раз за 30 с, поэтому поток
   токенов со случайным `kid` не нагружает identity-service.
 - **`/api/auth/**`** игнорирует заголовок `Authorization`: просроченный access token не мешает вызвать `/refresh`.
+  Исключение — `POST /api/auth/change-password`: его токен проверяет identity-service (gateway его пропускает).
+- **Ошибки без внутренних деталей:** `503 <SERVICE>_UNAVAILABLE` с фиксированным текстом (адрес и путь сервиса —
+  только в логе), ошибки параметров — фиксированный текст и имя параметра в `errors`.
 
 ## Веб-сайт
 
@@ -61,8 +75,9 @@ sequenceDiagram
   JavaScript его не видит, поэтому XSS не может его украсть. Access-токен живёт только в памяти страницы.
 - **Несколько вкладок.** Вкладки одного браузера могут обновить токен одновременно с одной и той же cookie.
   Повтор того же refresh-токена в течение 5 секунд (`identity.refresh-reuse-grace`) считается такой параллельной
-  попыткой: выдаётся новый токен, сессия не обрывается. Повтор позже — признак кражи: вся семья токенов
-  отзывается.
+  попыткой: выдаётся новый токен, сессия не обрывается — но не больше 2 дополнительных токенов на один старый
+  (`identity.refresh-grace-max-reuses`), следующий повтор считается кражей. Повтор позже — признак кражи: вся
+  семья токенов отзывается (ADR 0012).
 - **CSRF.** Cookie читается только с заголовком `X-Refresh-Mode: cookie`, а такой заголовок нельзя отправить
   кросс-сайтовой формой; дополнительно действует SameSite=Strict.
 - **nginx.**
@@ -82,7 +97,7 @@ sequenceDiagram
 | Пароли БД (`*_DB_PASSWORD`) | `.env` | у каждого сервиса свой пользователь БД |
 | `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET`, `SEAT_SERVICE_CLIENT_SECRET`, `TICKET_SERVICE_CLIENT_SECRET` | `.env` | длинные случайные строки (`openssl rand -hex 32`) |
 | `QR_TOKEN_SECRET` | `.env` | ключ HMAC для QR-токенов билетов, 32+ символа (`openssl rand -hex 32`); без него ticket-service не стартует; смена ключа аннулирует все выданные QR |
-| `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD` | `.env` | создаёт первого администратора; пароль после входа лучше сменить вручную в БД (API смены пароля — этап 4) |
+| `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD` | `.env` | создаёт первого администратора; пароль после первого входа сменить через `POST /api/auth/change-password` |
 | Ключ подписи JWT | `infra/secrets/jwt-private.pem` | `./scripts/generate-jwt-key.sh`, запуск: `docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d`; `infra/secrets/` и `*.pem` в `.gitignore` |
 
 `.env` никогда не коммитится. В `.env.example` — только заглушки `change-me`.
@@ -96,15 +111,20 @@ sequenceDiagram
   `real_ip_header X-Forwarded-For` (пример — в `frontend/nginx/default.conf.template`).
   `RATE_LIMIT_TRUSTED_PROXIES` остаётся `1`: nginx всегда перезаписывает заголовок, а gateway доверяет только ему.
 - [ ] За балансировщиком: лимит по IP настроен на `X-Forwarded-For` доверенного прокси.
-- [ ] Redis доступен gateway; мониторинг ошибок `Error calling rate limiter lua` (означает работу без лимита).
+- [ ] Redis доступен gateway; мониторинг ошибок `Error calling rate limiter lua` (означает работу без общего лимита;
+  `/api/auth/**` тогда ограничен только локально на каждом экземпляре).
+- [ ] Алерт на всплеск `login_failed` / `login_locked` и на `Refresh token reuse detected` в логах identity-service.
 
 ## Как проверено
 
 - Тесты: `IdentityIntegrationTest` (регистрация, вход, ротация и кража refresh, logout, роли, сервисный токен, JWKS,
   поддельная подпись, просроченный токен, чужие `iss`/`aud`), `RefreshTokenConcurrencyIntegrationTest`
-  (20 параллельных refresh одного токена → 1 успех), `ApiGatewayRoutingTest` (401, `X-User-*` из токена,
+  (20 параллельных refresh одного токена → 1 успех; в grace 3 вкладки — все успешны, 20 — кража),
+  `RefreshTokenRulesIntegrationTest` (лимит grace, срок семьи 90 дней, окончание lockout), блокировка/lockout/
+  audit/понижение роли/частые пароли/change-password в `IdentityIntegrationTest`, `ApiGatewayRoutingTest` (401, `X-User-*` из токена,
   6 видов плохих токенов, токены со случайным `kid` → не больше одной загрузки JWKS, `/api/auth/**` игнорирует
-  токен, 429), `RateLimitFailOpenTest`, тесты 401/403/«чужое = 404» в каждом сервисе,
+  токен, 429, `X-Client-Ip` от gateway, маршрут `/api/admin/audit`), `RateLimitFailOpenTest` (без Redis
+  `/api/events` проходит, `/api/auth/login` ограничен локально), `LocalTokenBucketsTest`, `DownstreamErrorsTest`, тесты 401/403/«чужое = 404» в каждом сервисе,
   `ServiceTokenInterceptorTest`.
 - `scripts/e2e-smoke.sh` на запущенной системе: роли, 401/403, чужие бронь/платёж/билет, подделанный `X-User-Id`,
   поддельная подпись, кража refresh token, 429 на входе.

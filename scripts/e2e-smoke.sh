@@ -13,7 +13,9 @@
 #           refresh token rotation), idempotent payment replay, declined payment releases the booking,
 #           per-user idempotency keys, cancel, refund (ticket cancelled, QR refused, seat back on sale), own lists,
 #           10 parallel bookings of one seat (exactly one must win), event cancellation (unpaid bookings cancelled,
-#           paid ones refunded, the 11th unpaid seat refused) and the login rate limit.
+#           paid ones refunded, the 11th unpaid seat refused), account protection (block/unblock, lockout after
+#           5 wrong passwords with the same answer for an unknown e-mail, common password, change-password ends
+#           other sessions, audit log) and the login rate limit.
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
@@ -360,13 +362,70 @@ expect_eq TICKET_CANCELLED "$(body | jq -r .reason)" "the cancelled event's tick
 status=$(request POST /api/bookings "{\"seatId\":${CANCEL_SEATS[0]}}" "$ALICE")
 expect_eq EVENT_NOT_BOOKABLE "$(body | jq -r .code)" "seats of a cancelled event cannot be booked ($status)"
 
-echo "14. Login rate limit (per IP)"
-for i in $(seq 1 40); do
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST "$BASE_URL/api/auth/login" -H 'Content-Type: application/json' \
-    -d '{"email":"nobody@example.com","password":"wrong-password"}' >> "$TMP_DIR/limit"
+echo "13b. Account protection: block, lockout, common password, change-password, audit log"
+echo "   waiting 10 s so the login limit (per IP) has room for the next checks"
+sleep 10
+CAROL_EMAIL="carol-$RUN_ID@example.com"
+CAROL_ID=$(register "$CAROL_EMAIL"); pass "carol registered"
+CAROL=$(login "$CAROL_EMAIL" smoke-password-1); cp "$TMP_DIR/tokens" "$TMP_DIR/carol-tokens"
+status=$(request POST "/api/users/$CAROL_ID/block" "" "$ALICE")
+expect_eq 403 "$status" "a USER cannot block"
+status=$(request POST "/api/users/$CAROL_ID/block" "" "$ADMIN")
+expect_eq BLOCKED "$(body | jq -r .status)" "admin blocked carol ($status)"
+status=$(request POST /api/auth/login "{\"email\":\"$CAROL_EMAIL\",\"password\":\"smoke-password-1\"}")
+expect_eq ACCOUNT_BLOCKED "$(body | jq -r .code)" "a blocked user cannot log in ($status)"
+status=$(request POST /api/auth/refresh "{\"refreshToken\":\"$(jq -r .refreshToken "$TMP_DIR/carol-tokens")\"}")
+expect_eq 401 "$status" "the block ended carol's session"
+status=$(request POST "/api/users/$CAROL_ID/unblock" "" "$ADMIN")
+expect_eq ACTIVE "$(body | jq -r .status)" "admin unblocked carol ($status)"
+CAROL=$(login "$CAROL_EMAIL" smoke-password-1); cp "$TMP_DIR/tokens" "$TMP_DIR/carol-tokens"; pass "carol logs in again"
+
+status=$(request POST /api/auth/change-password '{"currentPassword":"smoke-password-1","newPassword":"password1"}' "$CAROL")
+expect_eq PASSWORD_TOO_COMMON "$(body | jq -r .code)" "a common password is refused ($status)"
+status=$(request POST /api/auth/change-password '{"currentPassword":"smoke-password-1","newPassword":"smoke-password-2"}' "$CAROL")
+expect_eq 200 "$status" "carol changed her password"
+status=$(request POST /api/auth/refresh "{\"refreshToken\":\"$(jq -r .refreshToken "$TMP_DIR/carol-tokens")\"}")
+expect_eq 401 "$status" "the password change ended carol's other session"
+
+for i in 1 2 3 4 5; do
+  request POST /api/auth/login "{\"email\":\"$CAROL_EMAIL\",\"password\":\"wrong-$i\"}" > /dev/null
 done
-limited=$(grep -c '^429$' "$TMP_DIR/limit" || true)
-if (( limited > 0 )); then pass "too many logins are rejected with 429 ($limited of 40)"; else fail "no 429 after 40 logins"; fi
+status=$(request POST /api/auth/login "{\"email\":\"$CAROL_EMAIL\",\"password\":\"smoke-password-2\"}")
+expect_eq ACCOUNT_LOCKED "$(body | jq -r .code)" "after 5 wrong passwords even the right one is refused ($status)"
+LOCKED_DETAIL="$(body | jq -r .detail)"
+echo "   waiting 5 s (login limit per IP)"
+sleep 5
+GHOST_EMAIL="ghost-$RUN_ID@example.com"
+for i in 1 2 3 4 5; do
+  status=$(request POST /api/auth/login "{\"email\":\"$GHOST_EMAIL\",\"password\":\"wrong-$i\"}")
+done
+expect_eq INVALID_CREDENTIALS "$(body | jq -r .code)" "unknown e-mail: wrong password ($status)"
+status=$(request POST /api/auth/login "{\"email\":\"$GHOST_EMAIL\",\"password\":\"wrong-6\"}")
+expect_eq "ACCOUNT_LOCKED $LOCKED_DETAIL" "$(body | jq -r '.code + " " + .detail')" "an unknown e-mail gets exactly the same lock answer ($status)"
+
+ADMIN_ID=$(request GET /api/users/me "" "$ADMIN" > /dev/null; body | jq -r .id)
+status=$(request GET "/api/admin/audit?actor=$ADMIN_ID&action=USER_BLOCKED&size=5" "" "$ADMIN")
+expect_eq "$CAROL_ID" "$(body | jq -r '.items[0].targetId')" "audit log: admin blocked carol ($status)"
+status=$(request GET "/api/admin/audit?actor=$CAROL_ID&action=PASSWORD_CHANGED" "" "$ADMIN")
+expect_eq 1 "$(body | jq -r '.totalElements')" "audit log: carol changed her password ($status)"
+status=$(request GET "/api/admin/audit?action=ROLES_CHANGED&size=100" "" "$ADMIN")
+expect_eq "$ORG_ID" "$(body | jq -r --arg id "$ORG_ID" '[.items[] | select(.targetId == $id)][0].targetId')" "audit log: the organizer role ($status)"
+status=$(request GET /api/admin/audit "" "$ALICE")
+expect_eq 403 "$status" "the audit log is only for admins"
+status=$(request GET "/api/admin/audit?actor=not-a-uuid" "" "$ADMIN")
+expect_eq "400 A request parameter has an invalid value" "$status $(body | jq -r .detail)" "a bad filter gets a fixed text"
+
+echo "14. Login rate limit (per IP)"
+echo "   waiting 10 s so the login limit refills"
+sleep 10
+LIMIT_EMAIL="limit-$RUN_ID@example.com" # its own e-mail: the account lockout must not be mistaken for the IP limit
+for i in $(seq 1 40); do
+  curl -s -o "$TMP_DIR/limit-body" -w '%{http_code}\n' -X POST "$BASE_URL/api/auth/login" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$LIMIT_EMAIL\",\"password\":\"wrong-password\"}" >> "$TMP_DIR/limit"
+  jq -r .code "$TMP_DIR/limit-body" >> "$TMP_DIR/limit-codes" 2>/dev/null || true
+done
+limited=$(grep -c '^RATE_LIMITED$' "$TMP_DIR/limit-codes" || true)
+if (( limited > 0 )); then pass "too many logins are rejected with 429 RATE_LIMITED ($limited of 40)"; else fail "no RATE_LIMITED after 40 logins"; fi
 echo "   waiting 10 s so the login limit refills for the next run"
 sleep 10
 

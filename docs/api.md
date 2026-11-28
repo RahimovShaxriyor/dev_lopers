@@ -60,12 +60,15 @@
 
 | Метод | Путь | Ответ |
 |---|---|---|
-| POST | `/api/auth/register` `{"email","password"}` | 201, пользователь с ролью `USER` / 409 `EMAIL_ALREADY_REGISTERED` / 400 `PASSWORD_TOO_LONG` |
-| POST | `/api/auth/login` `{"email","password"}` | 200, токены / 401 `INVALID_CREDENTIALS` |
-| POST | `/api/auth/refresh` `{"refreshToken"}` | 200, новая пара токенов / 401 `INVALID_REFRESH_TOKEN` |
+| POST | `/api/auth/register` `{"email","password"}` | 201, пользователь с ролью `USER` / 409 `EMAIL_ALREADY_REGISTERED` / 400 `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `PASSWORD_TOO_COMMON` |
+| POST | `/api/auth/login` `{"email","password"}` | 200, токены / 401 `INVALID_CREDENTIALS` / 403 `ACCOUNT_BLOCKED` (только при верном пароле) / 429 `ACCOUNT_LOCKED` (5 неверных паролей подряд, 15 минут; одинаково для любого e-mail) |
+| POST | `/api/auth/refresh` `{"refreshToken"}` | 200, новая пара токенов / 401 `INVALID_REFRESH_TOKEN` (в т.ч. семья старше 90 дней) / 403 `ACCOUNT_BLOCKED` |
 | POST | `/api/auth/logout` `{"refreshToken"}` | 204 (всегда) |
-| GET | `/api/users/me` | 200, свой профиль |
-| PUT | `/api/users/{id}/roles` `{"roles":["ORGANIZER"]}` | 200 (только `ADMIN`; `USER` сохраняется всегда) / 409 `CANNOT_REMOVE_OWN_ADMIN` / 404 `USER_NOT_FOUND` |
+| POST | `/api/auth/change-password` `{"currentPassword","newPassword"}` | **с access token**; 200, новые токены (все другие сессии завершены) / 400 `INVALID_CURRENT_PASSWORD`, `PASSWORD_TOO_*` / 401 / 429 `ACCOUNT_LOCKED` |
+| GET | `/api/users/me` | 200, свой профиль (`status`: `ACTIVE`/`BLOCKED`) |
+| PUT | `/api/users/{id}/roles` `{"roles":["ORGANIZER"]}` | 200 (только `ADMIN`; `USER` сохраняется всегда; если роль забрали — все refresh-сессии пользователя отзываются) / 409 `CANNOT_REMOVE_OWN_ADMIN`, `LAST_ADMIN` / 404 `USER_NOT_FOUND` |
+| POST | `/api/users/{id}/block`, `/api/users/{id}/unblock` | 200, пользователь (только `ADMIN`, проверяется по БД; блокировка отзывает все refresh-сессии, access token живёт до `exp` ≤ 15 мин) / 409 `CANNOT_BLOCK_SELF`, `LAST_ADMIN` / 403 `ACCOUNT_BLOCKED` (актор заблокирован) / 404 `USER_NOT_FOUND` |
+| GET | `/api/admin/audit?page=0&size=20&actor=<uuid>&action=ROLES_CHANGED` | 200, `PageResponse` записей `{id, actorId, action, targetType, targetId, details, ip, createdAt}`, новые первыми (только `ADMIN`; `action`: `ADMIN_BOOTSTRAP`, `ROLES_CHANGED`, `USER_BLOCKED`, `USER_UNBLOCKED`, `PASSWORD_CHANGED`, `REFRESH_TOKEN_REUSE`; `size` ≤ 100) |
 
 Пароль: 8–72 символа и не больше 72 байт в UTF-8. E-mail не зависит от регистра.
 
@@ -76,7 +79,7 @@
 ```
 
 - `expiresIn` и `refreshExpiresIn` указаны в секундах.
-- На `/api/auth/**` заголовок `Authorization` не нужен и игнорируется.
+- На `/api/auth/**` заголовок `Authorization` не нужен и игнорируется (кроме `/api/auth/change-password`).
 - **Режим cookie (веб-сайт).** С заголовком `X-Refresh-Mode: cookie` у `login`, `refresh` и `logout`
   refresh-токен не попадает в JSON: он приходит в cookie `chipta_refresh` (`HttpOnly`, `Secure`,
   `SameSite=Strict`, `Path=/api/auth`). `refresh` и `logout` в этом режиме читают токен из cookie, тело не
