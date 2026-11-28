@@ -1,12 +1,15 @@
 package uz.devlopers.ticket.dto;
 
+import java.time.Instant;
 import java.util.UUID;
 import uz.devlopers.ticket.entity.TicketStatus;
 
 /**
- * Result of a QR check. For an unknown token only {@code valid=false} and {@code reason} are set.
+ * Result of a QR check. A successful check uses the ticket up: {@code valid=true}, {@code status=USED}.
+ * For an unknown token only {@code valid=false} and {@code reason} are set.
  *
- * @param reason null when valid; otherwise UNKNOWN_TOKEN, TICKET_USED or TICKET_CANCELLED
+ * @param reason null when valid; otherwise UNKNOWN_TOKEN, WRONG_EVENT, TICKET_ALREADY_USED or TICKET_CANCELLED
+ * @param usedAt when the ticket was scanned: now for a valid check, the first scan for TICKET_ALREADY_USED
  */
 public record TicketValidationResponse(
         boolean valid,
@@ -14,6 +17,7 @@ public record TicketValidationResponse(
         UUID ticketId,
         TicketStatus status,
         Long eventId,
-        Long seatId
+        Long seatId,
+        Instant usedAt
 ) {
 }

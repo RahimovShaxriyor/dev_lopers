@@ -39,9 +39,12 @@ public class TicketController {
         return ticketService.getByBooking(bookingId, user);
     }
 
-    /** Checks a scanned QR token (ORGANIZER or ADMIN). Always 200: the answer is in the {@code valid} field. */
+    /**
+     * Checks a scanned QR token at the entrance of an event (ORGANIZER or ADMIN) and uses the ticket up.
+     * Always 200: the answer is in the {@code valid} field ({@code reason} says why not).
+     */
     @PostMapping("/validate")
-    public TicketValidationResponse validate(@Valid @RequestBody ValidateTicketRequest request) {
-        return ticketService.validate(request.qrToken());
+    public TicketValidationResponse validate(@Valid @RequestBody ValidateTicketRequest request, CurrentUser user) {
+        return ticketService.validate(request, user);
     }
 }

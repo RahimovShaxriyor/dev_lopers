@@ -31,9 +31,9 @@ public class Ticket {
     @Column(name = "seat_id", nullable = false)
     private Long seatId;
 
-    /** Random secret encoded into the QR code and checked at the entrance. */
-    @Column(name = "qr_token", nullable = false, unique = true, length = 64)
-    private String qrToken;
+    /** SHA-256 (hex) of the QR token; the token itself is derived by QrTokens and never stored. */
+    @Column(name = "qr_token_hash", nullable = false, unique = true, length = 64, updatable = false)
+    private String qrTokenHash;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -41,6 +41,14 @@ public class Ticket {
 
     @Column(name = "issued_at", nullable = false, updatable = false)
     private Instant issuedAt;
+
+    /** When the ticket was scanned at the entrance (set together with status USED). */
+    @Column(name = "used_at")
+    private Instant usedAt;
+
+    /** User id of the staff member who scanned it. */
+    @Column(name = "used_by", length = 64)
+    private String usedBy;
 
     /**
      * Wrapper type on purpose: a null version tells Spring Data that the entity is new,
@@ -89,12 +97,12 @@ public class Ticket {
         this.seatId = seatId;
     }
 
-    public String getQrToken() {
-        return qrToken;
+    public String getQrTokenHash() {
+        return qrTokenHash;
     }
 
-    public void setQrToken(String qrToken) {
-        this.qrToken = qrToken;
+    public void setQrTokenHash(String qrTokenHash) {
+        this.qrTokenHash = qrTokenHash;
     }
 
     public TicketStatus getStatus() {
@@ -111,6 +119,14 @@ public class Ticket {
 
     public void setIssuedAt(Instant issuedAt) {
         this.issuedAt = issuedAt;
+    }
+
+    public Instant getUsedAt() {
+        return usedAt;
+    }
+
+    public String getUsedBy() {
+        return usedBy;
     }
 
     public Long getVersion() {

@@ -138,6 +138,7 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/ticket_db
       DB_USERNAME: ticket_user
       DB_PASSWORD: ${TICKET_DB_PASSWORD}
+      QR_TOKEN_SECRET: ${QR_TOKEN_SECRET:?set QR_TOKEN_SECRET in .env}
     depends_on:
       postgres:
         condition: service_healthy

@@ -35,3 +35,9 @@ management:
     health:
       probes:
         enabled: true
+
+ticket:
+  qr:
+    # Secret for QR tokens (HMAC-SHA256 of the ticket id), at least 32 characters. Changing it
+    # invalidates every issued QR code. No default on purpose: the service does not start without it.
+    secret: ${QR_TOKEN_SECRET:}

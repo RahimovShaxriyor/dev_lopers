@@ -11,6 +11,7 @@ import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.ticket.dto.IssueTicketRequest;
 import uz.devlopers.ticket.dto.TicketResponse;
 import uz.devlopers.ticket.dto.TicketValidationResponse;
+import uz.devlopers.ticket.dto.ValidateTicketRequest;
 import uz.devlopers.ticket.entity.Ticket;
 import uz.devlopers.ticket.entity.TicketStatus;
 import uz.devlopers.ticket.mapper.TicketMapper;
@@ -21,14 +22,16 @@ public class TicketService {
 
     private final TicketRepository ticketRepository;
     private final TicketMapper ticketMapper;
-    private final QrTokenGenerator qrTokenGenerator;
+    private final QrTokens qrTokens;
+    private final EventAccess eventAccess;
     private final Clock clock;
 
     public TicketService(TicketRepository ticketRepository, TicketMapper ticketMapper,
-                         QrTokenGenerator qrTokenGenerator, Clock clock) {
+                         QrTokens qrTokens, EventAccess eventAccess, Clock clock) {
         this.ticketRepository = ticketRepository;
         this.ticketMapper = ticketMapper;
-        this.qrTokenGenerator = qrTokenGenerator;
+        this.qrTokens = qrTokens;
+        this.eventAccess = eventAccess;
         this.clock = clock;
     }
 
@@ -48,7 +51,7 @@ public class TicketService {
         ticket.setUserId(request.userId());
         ticket.setEventId(request.eventId());
         ticket.setSeatId(request.seatId());
-        ticket.setQrToken(qrTokenGenerator.newToken());
+        ticket.setQrTokenHash(QrTokens.hash(qrTokens.tokenFor(ticket.getId())));
         ticket.setStatus(TicketStatus.VALID);
         ticket.setIssuedAt(clock.instant());
         try {
@@ -82,11 +85,36 @@ public class TicketService {
         return ticket.getUserId().equals(user.id()) || user.isAdmin();
     }
 
-    @Transactional(readOnly = true)
-    public TicketValidationResponse validate(String qrToken) {
-        return ticketRepository.findByQrToken(qrToken)
-                .map(ticketMapper::toValidation)
-                .orElseGet(() -> new TicketValidationResponse(false, "UNKNOWN_TOKEN", null, null, null, null));
+    /**
+     * Checks a scanned QR at the entrance of {@code request.eventId()} and uses the ticket up: the first
+     * successful check marks it USED, every later one answers TICKET_ALREADY_USED with the first scan time.
+     * The decision is one conditional UPDATE, so concurrent scans of the same QR let in exactly one person.
+     * One transaction: the row stays locked by the UPDATE until the answer is read back, so the reply
+     * always shows the state this scan wrote.
+     */
+    @Transactional
+    public TicketValidationResponse validate(ValidateTicketRequest request, CurrentUser staff) {
+        eventAccess.checkCanScan(staff, request.eventId());
+        String hash = QrTokens.hash(request.qrToken());
+        for (int attempt = 1; ; attempt++) {
+            int updated = ticketRepository.markUsed(hash, request.eventId(), staff.id(), clock.instant());
+            Ticket ticket = ticketRepository.findByQrTokenHash(hash).orElse(null);
+            if (ticket == null) {
+                return ticketMapper.unknownToken();
+            }
+            if (updated == 1) {
+                return ticketMapper.admitted(ticket);
+            }
+            TicketValidationResponse refused = ticketMapper.refused(ticket, request.eventId());
+            if (refused != null) {
+                return refused;
+            }
+            // VALID for this event although the update missed it: the ticket was created between the two
+            // statements (a status never returns to VALID). Decide once more.
+            if (attempt == 2) {
+                throw new IllegalStateException("Ticket " + ticket.getId() + " was not marked USED");
+            }
+        }
     }
 
     private TicketResponse checkSameBooking(Ticket ticket, IssueTicketRequest request) {

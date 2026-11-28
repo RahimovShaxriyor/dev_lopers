@@ -9,30 +9,42 @@ import static uz.devlopers.common.security.TestJwts.service;
 import static uz.devlopers.common.security.TestJwts.user;
 
 import com.jayway.jsonpath.JsonPath;
+import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import javax.sql.DataSource;
+import org.flywaydb.core.api.configuration.Configuration;
+import org.flywaydb.core.api.migration.Context;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import uz.devlopers.ticket.TestcontainersConfiguration;
 import uz.devlopers.common.security.Roles;
+import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.ticket.dto.IssueTicketRequest;
+import uz.devlopers.ticket.dto.TicketValidationResponse;
+import uz.devlopers.ticket.dto.ValidateTicketRequest;
+import uz.devlopers.ticket.entity.TicketStatus;
+import uz.devlopers.ticket.migration.V3__RekeyLegacyQrTokens;
+import uz.devlopers.ticket.service.QrTokens;
 import uz.devlopers.ticket.repository.TicketRepository;
 import uz.devlopers.ticket.service.TicketService;
 
-@SpringBootTest
+@SpringBootTest(properties = "ticket.qr.secret=test-qr-secret-0123456789abcdef0123456789")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class TicketControllerIntegrationTest {
@@ -46,8 +58,17 @@ class TicketControllerIntegrationTest {
     @Autowired
     private TicketRepository ticketRepository;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private DataSource dataSource;
+
+    @Autowired
+    private V3__RekeyLegacyQrTokens rekeyMigration;
+
     @Test
-    void issueIsIdempotentAndTicketCanBeReadAndValidated() throws Exception {
+    void issueIsIdempotentAndTicketCanBeRead() throws Exception {
         long bookingId = randomId();
         String first = issue(bookingId, "user-1", 1, 10)
                 .andExpect(status().isCreated())
@@ -69,10 +90,141 @@ class TicketControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(ticketId));
 
-        validate(qrToken)
+        // only the hash of the token is stored
+        var stored = ticketRepository.findByBookingId(bookingId).orElseThrow();
+        assertThat(stored.getQrTokenHash()).isEqualTo(QrTokens.hash(qrToken)).isNotEqualTo(qrToken);
+    }
+
+    @Test
+    void legacyPlainTokensAreRekeyedAndTheColumnDropped() throws Exception {
+        assertThat(legacyColumnExists()).as("V3 dropped legacy_qr_token").isFalse();
+
+        // replay V3 on a ticket stored the pre-V2 way
+        long bookingId = randomId();
+        String body = issue(bookingId, "user-1", 7, 10).andReturn().getResponse().getContentAsString();
+        String ticketId = JsonPath.read(body, "$.id");
+        String newToken = JsonPath.read(body, "$.qrToken");
+        try {
+            jdbcTemplate.execute("ALTER TABLE tickets ADD COLUMN legacy_qr_token VARCHAR(64)");
+            jdbcTemplate.update("UPDATE tickets SET legacy_qr_token = 'old-plain', qr_token_hash = ? WHERE id = ?",
+                    QrTokens.hash("old-plain"), UUID.fromString(ticketId));
+            try (Connection connection = dataSource.getConnection()) {
+                rekeyMigration.migrate(new Context() {
+                    @Override
+                    public Configuration getConfiguration() {
+                        return null;
+                    }
+
+                    @Override
+                    public Connection getConnection() {
+                        return connection;
+                    }
+                });
+            }
+            assertThat(legacyColumnExists()).as("migrate() dropped the column").isFalse();
+        } finally {
+            // never leave the shared test schema changed, even if the migration fails
+            jdbcTemplate.execute("ALTER TABLE tickets DROP COLUMN IF EXISTS legacy_qr_token");
+        }
+
+        validate("old-plain", 7).andExpect(jsonPath("$.reason").value("UNKNOWN_TOKEN"));
+        validate(newToken, 7).andExpect(jsonPath("$.valid").value(true));
+    }
+
+    private boolean legacyColumnExists() {
+        Integer count = jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM information_schema.columns
+                WHERE table_name = 'tickets' AND column_name = 'legacy_qr_token'
+                """, Integer.class);
+        return count != null && count > 0;
+    }
+
+    @Test
+    void ticketIsUsedOnceAndSecondScanIsRefused() throws Exception {
+        long bookingId = randomId();
+        String body = issue(bookingId, "user-1", 7, 10).andReturn().getResponse().getContentAsString();
+        String ticketId = JsonPath.read(body, "$.id");
+        String qrToken = JsonPath.read(body, "$.qrToken");
+
+        String first = validate(qrToken, 7)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.valid").value(true))
-                .andExpect(jsonPath("$.ticketId").value(ticketId));
+                .andExpect(jsonPath("$.reason").doesNotExist())
+                .andExpect(jsonPath("$.ticketId").value(ticketId))
+                .andExpect(jsonPath("$.status").value("USED"))
+                .andExpect(jsonPath("$.usedAt").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        String usedAt = JsonPath.read(first, "$.usedAt");
+
+        validate(qrToken, 7)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(false))
+                .andExpect(jsonPath("$.reason").value("TICKET_ALREADY_USED"))
+                .andExpect(jsonPath("$.status").value("USED"))
+                .andExpect(jsonPath("$.usedAt").value(usedAt));
+
+        var stored = ticketRepository.findByBookingId(bookingId).orElseThrow();
+        assertThat(stored.getStatus()).isEqualTo(TicketStatus.USED);
+        assertThat(stored.getUsedBy()).isEqualTo("staff-1");
+        // the owner still sees the same QR afterwards
+        mockMvc.perform(get("/api/tickets/{id}", ticketId).with(user("user-1")))
+                .andExpect(jsonPath("$.qrToken").value(qrToken))
+                .andExpect(jsonPath("$.status").value("USED"));
+    }
+
+    @Test
+    void ticketOfAnotherEventIsRefusedAndStaysValid() throws Exception {
+        long bookingId = randomId();
+        String body = issue(bookingId, "user-1", 7, 10).andReturn().getResponse().getContentAsString();
+        String qrToken = JsonPath.read(body, "$.qrToken");
+
+        validate(qrToken, 8)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(false))
+                .andExpect(jsonPath("$.reason").value("WRONG_EVENT"))
+                // nothing that would let the scanner retry with the right event
+                .andExpect(jsonPath("$.eventId").doesNotExist())
+                .andExpect(jsonPath("$.ticketId").doesNotExist());
+        assertThat(ticketRepository.findByBookingId(bookingId).orElseThrow().getStatus())
+                .isEqualTo(TicketStatus.VALID);
+
+        validate(qrToken, 7).andExpect(jsonPath("$.valid").value(true));
+    }
+
+    @Test
+    void validateRequiresEventId() throws Exception {
+        mockMvc.perform(post("/api/tickets/validate").with(user("staff-1", Roles.USER, Roles.ORGANIZER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"qrToken\":\"abc\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void concurrentScansOfOneQrLetInExactlyOnePerson() throws Exception {
+        long bookingId = randomId();
+        String body = issue(bookingId, "user-1", 7, 10).andReturn().getResponse().getContentAsString();
+        String qrToken = JsonPath.read(body, "$.qrToken");
+        ValidateTicketRequest request = new ValidateTicketRequest(qrToken, 7L);
+        CountDownLatch start = new CountDownLatch(1);
+        List<TicketValidationResponse> results = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
+            List<Future<TicketValidationResponse>> futures = new ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                CurrentUser staff = new CurrentUser("staff-" + i, Set.of(Roles.USER, Roles.ORGANIZER));
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return ticketService.validate(request, staff);
+                }));
+            }
+            start.countDown();
+            for (Future<TicketValidationResponse> future : futures) {
+                results.add(future.get());
+            }
+        }
+        assertThat(results).filteredOn(TicketValidationResponse::valid).hasSize(1);
+        assertThat(results).filteredOn(result -> !result.valid())
+                .hasSize(7)
+                .allSatisfy(result -> assertThat(result.reason()).isEqualTo("TICKET_ALREADY_USED"));
     }
 
     @Test
@@ -92,7 +244,7 @@ class TicketControllerIntegrationTest {
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/tickets/validate").with(user("user-1")).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"qrToken\":\"" + qrToken + "\"}"))
+                        .content("{\"qrToken\":\"" + qrToken + "\",\"eventId\":1}"))
                 .andExpect(status().isForbidden());
         // a user cannot issue tickets through the internal API
         mockMvc.perform(post("/internal/tickets").with(user("user-1")).contentType(MediaType.APPLICATION_JSON)
@@ -111,7 +263,7 @@ class TicketControllerIntegrationTest {
 
     @Test
     void unknownQrTokenIsNotValid() throws Exception {
-        validate("no-such-token")
+        validate("no-such-token", 1)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.valid").value(false))
                 .andExpect(jsonPath("$.reason").value("UNKNOWN_TOKEN"));
@@ -156,10 +308,10 @@ class TicketControllerIntegrationTest {
         return mockMvc.perform(post("/internal/tickets").with(service("booking-service")).contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
-    private ResultActions validate(String token) throws Exception {
+    private ResultActions validate(String token, long eventId) throws Exception {
         return mockMvc.perform(post("/api/tickets/validate").with(user("staff-1", Roles.USER, Roles.ORGANIZER))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"qrToken\":\"" + token + "\"}"));
+                .content("{\"qrToken\":\"%s\",\"eventId\":%d}".formatted(token, eventId)));
     }
 
     private static long randomId() {

@@ -85,7 +85,8 @@ flowchart LR
 ```bash
 git clone git@github.com:RahimovShaxriyor/dev_lopers.git
 cd dev_lopers
-cp .env.example .env          # задайте пароли и секреты
+# .env из шаблона + случайный обязательный ключ QR; затем задайте пароли и секреты в .env
+grep -v '^QR_TOKEN_SECRET=' .env.example > .env && echo "QR_TOKEN_SECRET=$(openssl rand -hex 32)" >> .env
 docker compose up -d --build --wait
 ```
 
@@ -109,6 +110,7 @@ docker compose up -d --build --wait
 |---|---|
 | `*_DB_PASSWORD` | Пароли пользователей PostgreSQL (по одному на сервис) |
 | `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET` | Учётные данные сервисов для межсервисных вызовов |
+| `QR_TOKEN_SECRET` | Ключ QR-токенов билетов (HMAC, 32+ символа); смена ключа делает все выданные QR недействительными |
 | `IDENTITY_ADMIN_EMAIL`, `IDENTITY_ADMIN_PASSWORD` | Первый администратор |
 | `WEB_HOST_PORT` | Порт веб-сайта (по умолчанию 3000) |
 | `GATEWAY_HOST_PORT` | Порт gateway на хосте (по умолчанию 8080, только `127.0.0.1`) |

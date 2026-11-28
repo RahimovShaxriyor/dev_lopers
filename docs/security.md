@@ -72,6 +72,7 @@ sequenceDiagram
 |---|---|---|
 | Пароли БД (`*_DB_PASSWORD`) | `.env` | у каждого сервиса свой пользователь БД |
 | `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET` | `.env` | длинные случайные строки (`openssl rand -hex 32`) |
+| `QR_TOKEN_SECRET` | `.env` | ключ HMAC для QR-токенов билетов, 32+ символа (`openssl rand -hex 32`); без него ticket-service не стартует; смена ключа аннулирует все выданные QR |
 | `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD` | `.env` | создаёт первого администратора; пароль после входа лучше сменить вручную в БД (API смены пароля — этап 4) |
 | Ключ подписи JWT | `infra/secrets/jwt-private.pem` | `./scripts/generate-jwt-key.sh`, запуск: `docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d`; `infra/secrets/` и `*.pem` в `.gitignore` |
 

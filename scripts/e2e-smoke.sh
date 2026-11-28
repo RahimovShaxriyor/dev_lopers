@@ -8,7 +8,7 @@
 #
 # Scenario: users register and log in -> admin makes one of them ORGANIZER -> organizer creates
 #           an event and seats -> user books, pays, gets a confirmed booking and a ticket -> organizer
-#           checks the QR code. Plus security checks (401/403, other user's data, forged token,
+#           checks the QR code (once: a second scan is refused). Plus security checks (401/403, other user's data, forged token,
 #           refresh token rotation), idempotent payment replay, cancel, 10 parallel bookings of one seat
 #           (exactly one must win) and the login rate limit.
 set -euo pipefail
@@ -136,10 +136,22 @@ status=$(request GET "/api/tickets/$TICKET_ID" "" "$ALICE")
 expect_eq 200 "$status" "ticket read"
 expect_eq VALID "$(body | jq -r .status)" "ticket status"
 QR_TOKEN=$(body | jq -r .qrToken)
-status=$(request POST /api/tickets/validate "{\"qrToken\":\"$QR_TOKEN\"}" "$ALICE")
+SCAN="{\"qrToken\":\"$QR_TOKEN\",\"eventId\":$EVENT_ID}"
+status=$(request POST /api/tickets/validate "$SCAN" "$ALICE")
 expect_eq 403 "$status" "a USER cannot check tickets"
-status=$(request POST /api/tickets/validate "{\"qrToken\":\"$QR_TOKEN\"}" "$ORGANIZER")
-expect_eq true "$(body | jq -r .valid)" "QR token is valid"
+status=$(request POST /api/tickets/validate "{\"qrToken\":\"$QR_TOKEN\",\"eventId\":$((EVENT_ID + 1000000))}" "$ORGANIZER")
+expect_eq WRONG_EVENT "$(body | jq -r .reason)" "ticket of another event is refused"
+status=$(request POST /api/tickets/validate "$SCAN" "$ORGANIZER")
+expect_eq 200 "$status" "first scan"
+expect_eq true "$(body | jq -r .valid)" "first scan lets the ticket in"
+FIRST_USED_AT=$(body | jq -r .usedAt)
+status=$(request POST /api/tickets/validate "$SCAN" "$ORGANIZER")
+expect_eq false "$(body | jq -r .valid)" "second scan is refused"
+expect_eq TICKET_ALREADY_USED "$(body | jq -r .reason)" "second scan reason"
+expect_eq "$FIRST_USED_AT" "$(body | jq -r .usedAt)" "second scan reports the first scan time"
+status=$(request GET "/api/tickets/$TICKET_ID" "" "$ALICE")
+expect_eq USED "$(body | jq -r .status)" "ticket status after the scan"
+expect_eq "$QR_TOKEN" "$(body | jq -r .qrToken)" "owner still sees the same QR"
 status=$(request GET "/api/seats/$SEAT_1")
 expect_eq SOLD "$(body | jq -r .status)" "seat A-1 status"
 

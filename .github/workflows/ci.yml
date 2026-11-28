@@ -60,9 +60,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # CI uses the example values; real passwords live only in a local .env
+      # CI uses the example values; real passwords live only in a local .env.
+      # The QR secret placeholder is rejected on purpose, so CI generates a throwaway one.
       - name: Prepare .env
-        run: cp .env.example .env
+        run: |
+          cp .env.example .env
+          sed -i "s/^QR_TOKEN_SECRET=.*/QR_TOKEN_SECRET=$(openssl rand -hex 32)/" .env
 
       - name: Validate compose file
         run: docker compose config -q

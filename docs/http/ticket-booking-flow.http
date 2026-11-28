@@ -136,12 +136,13 @@ Authorization: Bearer {{aliceToken}}
 GET {{gateway}}/api/tickets?bookingId={{bookingId}}
 Authorization: Bearer {{aliceToken}}
 
-### Validate QR token (ORGANIZER or ADMIN)
+### Validate QR token at the entrance (ORGANIZER or ADMIN). The first call uses the ticket up;
+### run it again to see "valid": false, "reason": "TICKET_ALREADY_USED".
 POST {{gateway}}/api/tickets/validate
 Content-Type: application/json
 Authorization: Bearer {{adminToken}}
 
-{ "qrToken": "{{qrToken}}" }
+{ "qrToken": "{{qrToken}}", "eventId": {{eventId}} }
 
 ### Log out (revokes the refresh token)
 POST {{gateway}}/api/auth/logout

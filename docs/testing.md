@@ -19,7 +19,7 @@ docker compose up -d --build --wait && ./scripts/e2e-smoke.sh   # сквозно
 | seat-service | `SeatControllerIntegrationTest` (11), `SeatHoldConcurrencyIntegrationTest` (1), `SeatServiceTest` (4) | hold/sell/release, grace, роли, `/internal/**` только для SERVICE, **100 параллельных hold → 1 успех** |
 | booking-service | `BookingIntegrationTest` (12), `BookingServiceTest` (3), `BookingConfirmationServiceTest` (4) | жизненный цикл, владелец, подделанный `X-User-Id` игнорируется, истечение, потеря места, повторы |
 | payment-service | `PaymentIntegrationTest` (14), `MockPaymentProviderTest` (2) | идемпотентность, параллельные запросы с одним ключом, возврат, retry-job, 401 |
-| ticket-service | `TicketControllerIntegrationTest` (6), `QrTokenGeneratorTest` (1), `TicketMapperTest` (1) | идемпотентный выпуск, QR-токен, проверка, владелец/ADMIN, проверка QR только ORGANIZER/ADMIN |
+| ticket-service | `TicketControllerIntegrationTest` (10), `QrTokensTest` (4), `TicketMapperTest` (4) | идемпотентный выпуск, QR-токен (HMAC, в БД только хеш), одноразовая проверка (повтор → `TICKET_ALREADY_USED`, 8 параллельных сканов → ровно один успех), чужое событие → `WRONG_EVENT`, владелец/ADMIN, проверка QR только ORGANIZER/ADMIN |
 
 Тесты сервисов создают пользователя через `TestJwts.user(id, roles...)` / `TestJwts.service(name)` (test-jar модуля
 `common`). Настоящая подпись RS256 проверяется в тестах identity-service и gateway.

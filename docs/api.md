@@ -172,16 +172,32 @@
 |---|---|---|
 | GET | `/api/tickets/{ticketId}` | 200 (владелец или `ADMIN`) / 404 |
 | GET | `/api/tickets?bookingId=1` | 200 (владелец или `ADMIN`) / 404 |
-| POST | `/api/tickets/validate` `{"qrToken":"..."}` | `ORGANIZER`/`ADMIN`; всегда 200, результат в `valid` |
+| POST | `/api/tickets/validate` `{"qrToken":"...","eventId":4}` | `ORGANIZER`/`ADMIN`; всегда 200, результат в `valid`; успешная проверка гасит билет (`USED`) |
 
 ```json
 {"id":"57394ca9-564f-4a4d-9db8-a55f99aca0c6","bookingId":1,"userId":"0d7d9f24-3fe7-43e3-9fd6-f484aa55543a","eventId":4,"seatId":21,"qrToken":"gbTYbvmcgNTxAo67NbLTsuZZnPbb5szza0FxwGfNjh8","status":"VALID","issuedAt":"2026-11-22T12:32:30.013135Z"}
 ```
 
-Проверка: `{"valid":true,"reason":null,"ticketId":"...","status":"VALID","eventId":4,"seatId":21}`;
-неизвестный токен — `{"valid":false,"reason":"UNKNOWN_TOKEN",...}`.
+Проверка на входе — одноразовая: первый успешный ответ переводит билет в `USED` одним условным
+`UPDATE` (два сканера одновременно не пропустят один билет дважды).
 
-`qrToken` — 256 случайных бит (SecureRandom), Base64URL, 43 символа. Сам QR-код (картинку) строит клиент из этой строки.
+- первый скан: `{"valid":true,"reason":null,"ticketId":"...","status":"USED","eventId":4,"seatId":21,"usedAt":"2026-11-28T18:00:00Z"}`;
+- повторный скан: `{"valid":false,"reason":"TICKET_ALREADY_USED",...,"status":"USED","usedAt":"<время первого скана>"}`;
+- билет другого события (`eventId` не совпал): `{"valid":false,"reason":"WRONG_EVENT"}` без данных билета — билет не гасится;
+- отменённый билет: `reason` = `TICKET_CANCELLED`; неизвестный токен: `{"valid":false,"reason":"UNKNOWN_TOKEN",...}`.
+
+`eventId` обязателен (400 без него). Сейчас проверять может любой `ORGANIZER`/`ADMIN`; ограничение
+«только организатор этого события» появится вместе с владельцем события (`organizer_id`).
+
+`qrToken` — `HMAC-SHA256(QR_TOKEN_SECRET, ticketId)`, Base64URL, 43 символа. В БД хранится только
+SHA-256 токена (`qr_token_hash`), поэтому дамп базы без секрета не даёт рабочих QR; владелец получает
+токен заново при каждом чтении билета. Смена `QR_TOKEN_SECRET` аннулирует все выданные QR. Билеты,
+выпущенные до этого изменения (случайный токен в открытом виде), миграция V3 перевыпускает с новым
+токеном и удаляет открытую колонку — их старые QR больше не действуют.
+
+**Изменение контракта:** раньше `validate` был повторяемой проверкой без `eventId` и с причиной
+`TICKET_USED`; теперь он гасит билет, требует `eventId`, причина — `TICKET_ALREADY_USED`. Сам QR-код
+(картинку) строит клиент из этой строки.
 
 ## Health
 
