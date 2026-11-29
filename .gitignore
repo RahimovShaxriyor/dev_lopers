@@ -17,6 +17,7 @@ Thumbs.db
 
 # Local secrets (copy .env.example to .env)
 .env
+.env.bak
 *.env.local
 
 # Logs
@@ -31,3 +32,6 @@ http-client.private.env.json
 
 # Database dumps (scripts/backup-db.sh, scripts/migrate-to-db-per-service.sh)
 backups/
+
+# partial runs of scripts/resilience-check.sh (--only / --quick)
+docs/resilience-report.partial.md

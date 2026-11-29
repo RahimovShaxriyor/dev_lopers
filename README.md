@@ -96,7 +96,7 @@ git clone git@github.com:RahimovShaxriyor/dev_lopers.git
 cd dev_lopers
 # .env из шаблона, все заглушки change-me заменяются случайными значениями (с ними сервисы не стартуют)
 cp .env.example .env
-for k in $(grep -o '^[A-Z_]*=change-me.*' .env | cut -d= -f1); do sed -i.bak "s/^$k=.*/$k=$(openssl rand -hex 24)/" .env; done
+for k in $(grep -o '^[A-Z_]*=change-me.*' .env | cut -d= -f1); do sed -i.bak "s/^$k=.*/$k=$(openssl rand -hex 24)/" .env; done; rm -f .env.bak
 docker compose up -d --build --wait
 ```
 
@@ -112,6 +112,8 @@ docker compose up -d --build --wait
 ```
 
 Пример ручного сценария через `curl` и готовые запросы для IntelliJ / VS Code — в [docs/http/](docs/http/).
+Как проверить backend руками, все скрипты проверки и что работает при отказе одного сервиса
+(`./scripts/resilience-check.sh`) — в [docs/testing.md](docs/testing.md); перед релизом — [docs/release-checklist.md](docs/release-checklist.md).
 
 ## Конфигурация
 
@@ -302,7 +304,9 @@ CI (GitHub Actions) на каждый push и pull request выполняет с
 | [docs/architecture.md](docs/architecture.md) | Архитектура и ключевые решения |
 | [docs/api.md](docs/api.md) | Справочник API |
 | [docs/security.md](docs/security.md) | Безопасность |
-| [docs/testing.md](docs/testing.md) | Тестирование |
+| [docs/testing.md](docs/testing.md) | Запуск с нуля, ручная проверка backend, скрипты проверки, отказоустойчивость, автотесты |
+| [docs/release-checklist.md](docs/release-checklist.md) | Чеклист релиза и известные ограничения |
+| [docs/resilience-report.md](docs/resilience-report.md) | Последний отчёт `scripts/resilience-check.sh` |
 | [docs/decisions/](docs/decisions/) | Architecture Decision Records |
 | [docs/development-plan.md](docs/development-plan.md) | План развития |
 

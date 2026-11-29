@@ -1,6 +1,7 @@
 package uz.devlopers.gateway.exception;
 
 import java.net.ConnectException;
+import java.net.UnknownHostException;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,7 +48,9 @@ public class GatewayErrorHandler implements ErrorWebExceptionHandler {
     }
 
     private ErrorInfo classify(Throwable ex) {
-        if (hasCause(ex, ConnectException.class)) {
+        // a stopped docker compose container also loses its DNS name: "unknown host" means down, like "connection refused"
+        // (a wrong host in a *_SERVICE_URL looks the same: the WARN line in handle() names the host)
+        if (hasCause(ex, ConnectException.class) || hasCause(ex, UnknownHostException.class)) {
             return new ErrorInfo(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
                     "The target service is not available, please try again later");
         }

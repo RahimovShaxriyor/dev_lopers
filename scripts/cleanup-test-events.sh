@@ -5,13 +5,14 @@
 #   DRY_RUN=1 BASE_URL=http://localhost:8090 ./scripts/cleanup-test-events.sh  # only list
 #
 # Only titles made by scripts/e2e-smoke.sh ("Smoke Test Concert <n>", "Smoke Cancelled <n>") and
-# frontend/scripts/e2e.mjs ("E2E Concert <n>") are touched; demo and real events are never changed.
+# frontend/scripts/e2e.mjs ("E2E Concert <n>") and scripts/resilience-check.sh ("Resilience Check <n>") are touched;
+# demo and real events are never changed.
 # Cancelling an event refunds its paid bookings (booking-service job), like any other cancellation.
 # The administrator is taken from ADMIN_EMAIL / ADMIN_PASSWORD, or from IDENTITY_ADMIN_* in ./.env.
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
-TITLES='^(Smoke Test Concert|Smoke Cancelled|E2E Concert) [0-9]+$'
+TITLES='^(Smoke Test Concert|Smoke Cancelled|E2E Concert|Resilience Check) [0-9]+$'
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
