@@ -36,7 +36,9 @@
 }
 ```
 
-Клиент должен опираться на `status` и `code`, а не на текст `detail`.
+Клиент должен опираться на `status` и `code`, а не на текст `detail`. Ответы 5xx сервисов содержат ещё `traceId`:
+по нему запрос находится в логах всех сервисов. Каждый ответ gateway содержит заголовок `X-Request-Id` (значение
+клиента, если оно похоже на id: 1–64 символа `A-Za-z0-9._-`, иначе новый UUID).
 
 | HTTP | code | Когда |
 |---|---|---|
@@ -45,6 +47,7 @@
 | 401 | `UNAUTHORIZED` | Нет токена |
 | 401 | `INVALID_TOKEN` | Токен поддельный, просрочен или выдан не для этой системы — обновите (`/api/auth/refresh`) или войдите заново |
 | 403 | `FORBIDDEN` | Токен верный, но не хватает роли |
+| 403 | `PASSWORD_CHANGE_REQUIRED` | Первый администратор ещё не сменил пароль из `.env`: доступны только `POST /api/auth/change-password`, `GET /api/users/me` и `/api/auth/**` |
 | 429 | `RATE_LIMITED` | Слишком много запросов (заголовок `Retry-After`) |
 | 404 | `NOT_FOUND` | Нет такого пути (gateway или сервис) |
 | 404 | `EVENT_NOT_FOUND`, `SEAT_NOT_FOUND`, `BOOKING_NOT_FOUND`, `PAYMENT_NOT_FOUND`, `TICKET_NOT_FOUND` | Нет ресурса (чужие бронь/платёж тоже дают 404) |
@@ -53,7 +56,7 @@
 | 422 | `IDEMPOTENCY_KEY_REUSED` | `Idempotency-Key` уже использован для другого запроса |
 | 503 | `SERVICE_UNAVAILABLE`, `*_SERVICE_UNAVAILABLE` | Сервис недоступен |
 | 503 | `BOOKING_CONFIRMATION_PENDING` | Оплата прошла, бронь ещё не подтверждена — сервер повторит сам (через ~30 с, затем с удвоением паузы до 30 мин, всего 10 попыток), можно повторить тот же запрос |
-| 504 | `GATEWAY_TIMEOUT` | Сервис не ответил вовремя |
+| 504 | `GATEWAY_TIMEOUT` | Сервис не начал отвечать вовремя: `POST /api/payments` и `POST /api/bookings/{id}/refund` — 40 с, остальное — 20 с |
 | 500 | `INTERNAL_ERROR` | Непредвиденная ошибка |
 
 ## Auth и пользователи — `/api/auth`, `/api/users` (identity-service)
@@ -64,7 +67,7 @@
 | POST | `/api/auth/login` `{"email","password"}` | 200, токены / 401 `INVALID_CREDENTIALS` / 403 `ACCOUNT_BLOCKED` (только при верном пароле) / 429 `ACCOUNT_LOCKED` (5 неверных паролей подряд, 15 минут; одинаково для любого e-mail) |
 | POST | `/api/auth/refresh` `{"refreshToken"}` | 200, новая пара токенов / 401 `INVALID_REFRESH_TOKEN` (в т.ч. семья старше 90 дней) / 403 `ACCOUNT_BLOCKED` |
 | POST | `/api/auth/logout` `{"refreshToken"}` | 204 (всегда) |
-| POST | `/api/auth/change-password` `{"currentPassword","newPassword"}` | **с access token**; 200, новые токены (все другие сессии завершены) / 400 `INVALID_CURRENT_PASSWORD`, `PASSWORD_TOO_*` / 401 / 429 `ACCOUNT_LOCKED` |
+| POST | `/api/auth/change-password` `{"currentPassword","newPassword"}` | **с access token**; 200, новые токены (все другие сессии завершены) / 400 `INVALID_CURRENT_PASSWORD`, `PASSWORD_TOO_*`, `PASSWORD_UNCHANGED` (новый = текущий) / 401 / 429 `ACCOUNT_LOCKED` |
 | GET | `/api/users/me` | 200, свой профиль (`status`: `ACTIVE`/`BLOCKED`) |
 | PUT | `/api/users/{id}/roles` `{"roles":["ORGANIZER"]}` | 200 (только `ADMIN`; `USER` сохраняется всегда; если роль забрали — все refresh-сессии пользователя отзываются) / 409 `CANNOT_REMOVE_OWN_ADMIN`, `LAST_ADMIN` / 404 `USER_NOT_FOUND` |
 | POST | `/api/users/{id}/block`, `/api/users/{id}/unblock` | 200, пользователь (только `ADMIN`, проверяется по БД; блокировка отзывает все refresh-сессии, access token живёт до `exp` ≤ 15 мин) / 409 `CANNOT_BLOCK_SELF`, `LAST_ADMIN` / 403 `ACCOUNT_BLOCKED` (актор заблокирован) / 404 `USER_NOT_FOUND` |
@@ -75,10 +78,13 @@
 Токены:
 
 ```json
-{"accessToken":"eyJraWQiOi...","tokenType":"Bearer","expiresIn":900,"refreshToken":"Qm9...","refreshExpiresIn":2592000}
+{"accessToken":"eyJraWQiOi...","tokenType":"Bearer","expiresIn":900,"refreshToken":"Qm9...","refreshExpiresIn":2592000,"mustChangePassword":false}
 ```
 
 - `expiresIn` и `refreshExpiresIn` указаны в секундах.
+- `mustChangePassword: true` (у первого администратора до смены пароля из `.env`): access token работает только для
+  `POST /api/auth/change-password` и `GET /api/users/me` (там же поле `mustChangePassword`), остальное —
+  `403 PASSWORD_CHANGE_REQUIRED`. После смены пароля приходят новые токены без ограничения.
 - На `/api/auth/**` заголовок `Authorization` не нужен и игнорируется (кроме `/api/auth/change-password`).
 - **Режим cookie (веб-сайт).** С заголовком `X-Refresh-Mode: cookie` у `login`, `refresh` и `logout`
   refresh-токен не попадает в JSON: он приходит в cookie `chipta_refresh` (`HttpOnly`, `Secure`,

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sun.net.httpserver.HttpServer;
+import io.micrometer.observation.ObservationRegistry;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -57,7 +58,7 @@ class ServiceTokenInterceptorTest {
     @Test
     void tokenIsCachedAndRenewedAfter401() {
         RestClient client = client(new ServiceTokenProvider(
-                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1), ObservationRegistry.NOOP),
                 "booking-service", "secret", Clock.systemUTC()));
 
         call(client);
@@ -74,7 +75,7 @@ class ServiceTokenInterceptorTest {
     @Test
     void identityServiceDownMeansResourceAccessException() {
         ServiceTokenProvider provider = new ServiceTokenProvider(
-                RestClients.create("http://127.0.0.1:1", Duration.ofMillis(300), Duration.ofMillis(300)),
+                RestClients.create("http://127.0.0.1:1", Duration.ofMillis(300), Duration.ofMillis(300), ObservationRegistry.NOOP),
                 "booking-service", "secret", Clock.systemUTC());
         assertThatThrownBy(() -> call(client(provider))).isInstanceOf(ResourceAccessException.class);
     }
@@ -89,7 +90,7 @@ class ServiceTokenInterceptorTest {
             exchange.close();
         });
         RestClient client = client(new ServiceTokenProvider(
-                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1), ObservationRegistry.NOOP),
                 "booking-service", "secret", Clock.systemUTC()));
 
         assertThatThrownBy(() -> call(client)).isInstanceOf(ResourceAccessException.class);
@@ -110,7 +111,7 @@ class ServiceTokenInterceptorTest {
             exchange.close();
         });
         RestClient client = client(new ServiceTokenProvider(
-                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1), ObservationRegistry.NOOP),
                 "booking-service", "secret", clock));
 
         assertThatThrownBy(() -> call(client)).isInstanceOf(ResourceAccessException.class);
@@ -121,7 +122,7 @@ class ServiceTokenInterceptorTest {
     @Test
     void late401ForAnOldTokenDoesNotRemoveTheNewOne() {
         ServiceTokenProvider provider = new ServiceTokenProvider(
-                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1), ObservationRegistry.NOOP),
                 "booking-service", "secret", Clock.systemUTC());
         String first = provider.token();
         provider.invalidate(first);
@@ -135,7 +136,7 @@ class ServiceTokenInterceptorTest {
     void stillValidTokenIsUsedWhenIdentityServiceFails() {
         MutableClock clock = new MutableClock();
         RestClient client = client(new ServiceTokenProvider(
-                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1), ObservationRegistry.NOOP),
                 "booking-service", "secret", clock));
         call(client); // token-1, valid 300 s, renewed after 240 s
 
@@ -180,7 +181,7 @@ class ServiceTokenInterceptorTest {
     }
 
     private RestClient client(ServiceTokenProvider provider) {
-        return RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1),
+        return RestClients.create(baseUrl(), Duration.ofSeconds(1), Duration.ofSeconds(1), ObservationRegistry.NOOP,
                 new ServiceTokenInterceptor(provider));
     }
 

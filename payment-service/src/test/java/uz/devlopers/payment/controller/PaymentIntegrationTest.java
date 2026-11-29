@@ -69,7 +69,7 @@ import uz.devlopers.payment.service.PaymentService;
 @SpringBootTest(properties = {"payment.scheduling.enabled=false",
         "payment.recovery.base-delay=PT0.001S", "payment.recovery.max-delay=PT0.004S",
         "payment.recovery.max-attempts=4", "payment.recovery.pending-check-after=PT0S",
-        "security.service-client.client-secret=test-secret"})
+        "security.service-client.client-secret=test-service-secret-0123456789abcdef"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class PaymentIntegrationTest {

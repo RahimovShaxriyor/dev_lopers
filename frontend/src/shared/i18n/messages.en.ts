@@ -126,6 +126,8 @@ export const en: Record<MessageKey, string> = {
   'error.ACCOUNT_BLOCKED': 'This account is blocked. Please contact support.',
   'error.ACCOUNT_LOCKED': 'Too many failed login attempts. Please try again later.',
   'error.PASSWORD_TOO_COMMON': 'This password is too common. Please choose another one.',
+  'error.PASSWORD_UNCHANGED': 'The new password must differ from the current one.',
+  'error.PASSWORD_CHANGE_REQUIRED': 'Please change your password first.',
   'error.INVALID_CURRENT_PASSWORD': 'The current password is wrong.',
   'error.VALIDATION_FAILED': 'Please check the entered data.',
   'error.SEAT_NOT_AVAILABLE': 'Seat {seat} was just taken. Please choose another one.',

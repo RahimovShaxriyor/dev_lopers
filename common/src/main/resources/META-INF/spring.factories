@@ -1,0 +1,5 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+uz.devlopers.common.config.ProductionProfileGuard
+
+org.springframework.boot.diagnostics.FailureAnalyzer=\
+uz.devlopers.common.config.InsecureConfigurationFailureAnalyzer

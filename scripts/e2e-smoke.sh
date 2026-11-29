@@ -5,6 +5,7 @@
 #   BASE_URL=http://localhost:8090 ./scripts/e2e-smoke.sh
 #
 # The administrator is taken from ADMIN_EMAIL / ADMIN_PASSWORD, or from IDENTITY_ADMIN_* in ./.env.
+# A fresh administrator that must change the password is handled only with E2E_ALLOW_ADMIN_RESET=1 (CI).
 #
 # Scenario: users register and log in -> admin makes two of them ORGANIZER -> organizer creates
 #           an event and seats (the other organizer cannot change it, add seats or check its tickets; drafts
@@ -15,7 +16,8 @@
 #           10 parallel bookings of one seat (exactly one must win), event cancellation (unpaid bookings cancelled,
 #           paid ones refunded, the 11th unpaid seat refused), account protection (block/unblock, lockout after
 #           5 wrong passwords with the same answer for an unknown e-mail, common password, change-password ends
-#           other sessions, audit log) and the login rate limit.
+#           other sessions, audit log), the forced password change of a fresh first administrator, X-Request-Id
+#           and the login rate limit.
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
@@ -66,6 +68,13 @@ RUN_ID="$(date +%s)"
 
 echo "Gateway: $BASE_URL"
 
+echo "00. Correlation id"
+request_id=$(curl -s -o /dev/null -D - -H 'X-Request-Id: smoke-'"$RUN_ID" "$BASE_URL/api/events?page=0&size=1" \
+  | tr -d '\r' | awk -F': ' 'tolower($1) == "x-request-id" {print $2}')
+expect_eq "smoke-$RUN_ID" "$request_id" "the gateway returns the X-Request-Id it was given"
+request_id=$(curl -s -o /dev/null -D - "$BASE_URL/api/bookings/1" | tr -d '\r' | awk -F': ' 'tolower($1) == "x-request-id" {print $2}')
+[[ "$request_id" =~ ^[0-9a-f-]{36}$ ]] && pass "without one it makes one, also for its own 401 ($request_id)" || fail "no X-Request-Id on a 401: '$request_id'"
+
 echo "0. Users and roles"
 ALICE_EMAIL="alice-$RUN_ID@example.com"
 ALICE_ID=$(register "$ALICE_EMAIL"); pass "alice registered"
@@ -75,6 +84,25 @@ ORG2_ID=$(register "organizer2-$RUN_ID@example.com"); pass "second organizer reg
 ALICE=$(login "$ALICE_EMAIL" smoke-password-1); cp "$TMP_DIR/tokens" "$TMP_DIR/alice-tokens"
 BOB=$(login "bob-$RUN_ID@example.com" smoke-password-1)
 ADMIN=$(login "$ADMIN_EMAIL" "$ADMIN_PASSWORD"); pass "admin logged in"
+if [[ "$(jq -r '.mustChangePassword // false' "$TMP_DIR/tokens")" == true ]]; then
+  # Changing the password back to the known .env value would cancel the forced change: only on a throwaway system.
+  [[ "${E2E_ALLOW_ADMIN_RESET:-}" == 1 ]] || { echo "The administrator must change the password first. On a throwaway" \
+    "test system run with E2E_ALLOW_ADMIN_RESET=1 (the script then changes it and back)."; exit 1; }
+  # A fresh system (CI): the first administrator must replace the password from .env before anything else.
+  # The script changes it and then changes it back, so the value in .env keeps working for the next runs.
+  status=$(request GET "/api/bookings?page=0" "" "$ADMIN")
+  expect_eq "403 PASSWORD_CHANGE_REQUIRED" "$status $(body | jq -r .code)" "the first administrator must change the password first"
+  status=$(request GET /api/users/me "" "$ADMIN")
+  expect_eq "200 true" "$status $(body | jq -r .mustChangePassword)" "/api/users/me works and shows the flag"
+  change_body() { jq -nc --arg c "$1" --arg n "$2" '{currentPassword: $c, newPassword: $n}'; }
+  status=$(request POST /api/auth/change-password "$(change_body "$ADMIN_PASSWORD" "$ADMIN_PASSWORD")" "$ADMIN")
+  expect_eq PASSWORD_UNCHANGED "$(body | jq -r .code)" "the password from .env cannot be kept ($status)"
+  status=$(request POST /api/auth/change-password "$(change_body "$ADMIN_PASSWORD" "$ADMIN_PASSWORD-smoke")" "$ADMIN")
+  expect_eq "200 false" "$status $(body | jq -r .mustChangePassword)" "the administrator changed the password"
+  status=$(request POST /api/auth/change-password "$(change_body "$ADMIN_PASSWORD-smoke" "$ADMIN_PASSWORD")" "$(body | jq -r .accessToken)")
+  expect_eq 200 "$status" "... and changed it back to the value in .env (test only)"
+  ADMIN=$(body | jq -r .accessToken)
+fi
 status=$(request PUT "/api/users/$ORG_ID/roles" '{"roles":["ORGANIZER"]}' "$ALICE")
 expect_eq 403 "$status" "a USER cannot give roles"
 status=$(request PUT "/api/users/$ORG_ID/roles" '{"roles":["ORGANIZER"]}' "$ADMIN")
@@ -382,6 +410,8 @@ CAROL=$(login "$CAROL_EMAIL" smoke-password-1); cp "$TMP_DIR/tokens" "$TMP_DIR/c
 
 status=$(request POST /api/auth/change-password '{"currentPassword":"smoke-password-1","newPassword":"password1"}' "$CAROL")
 expect_eq PASSWORD_TOO_COMMON "$(body | jq -r .code)" "a common password is refused ($status)"
+status=$(request POST /api/auth/change-password '{"currentPassword":"smoke-password-1","newPassword":"smoke-password-1"}' "$CAROL")
+expect_eq PASSWORD_UNCHANGED "$(body | jq -r .code)" "the new password must differ from the current one ($status)"
 status=$(request POST /api/auth/change-password '{"currentPassword":"smoke-password-1","newPassword":"smoke-password-2"}' "$CAROL")
 expect_eq 200 "$status" "carol changed her password"
 status=$(request POST /api/auth/refresh "{\"refreshToken\":\"$(jq -r .refreshToken "$TMP_DIR/carol-tokens")\"}")

@@ -1,0 +1,25 @@
+# Caddy in front of Chipta (docker compose --profile tls). Decision D7.
+# CHIPTA_DOMAIN (from .env) gets a certificate from Let's Encrypt automatically; HTTP is redirected to HTTPS.
+# With the default "localhost" Caddy uses its own local CA (for trying the profile out; browsers will warn).
+{$CHIPTA_DOMAIN:localhost} {
+	encode zstd gzip
+
+	header {
+		# browsers use only HTTPS for this domain (a year by default). CHIPTA_HSTS=max-age=0 for "localhost", otherwise the
+		# browser would force HTTPS on every local site for a year
+		Strict-Transport-Security "{$CHIPTA_HSTS:max-age=31536000; includeSubDomains}"
+		-Server
+	}
+
+	# The API goes straight to the gateway. Caddy replaces any X-Forwarded-For sent by the client with the visitor
+	# address; the gateway believes it because the request comes from this container (RATE_LIMIT_TRUSTED_PROXY_HOSTS).
+	# The slowest calls (payment, refund) take up to 40 s at the gateway.
+	reverse_proxy /api/* api-gateway:8080 {
+		transport http {
+			response_header_timeout 45s
+		}
+	}
+
+	# Everything else: the web site (nginx: static files and its security headers)
+	reverse_proxy web:8080
+}

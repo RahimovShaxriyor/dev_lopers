@@ -49,6 +49,8 @@ describe('errorMessage', () => {
       [429, 'ACCOUNT_LOCKED'],
       [400, 'PASSWORD_TOO_COMMON'],
       [400, 'INVALID_CURRENT_PASSWORD'],
+      [400, 'PASSWORD_UNCHANGED'],
+      [403, 'PASSWORD_CHANGE_REQUIRED'],
     ] as const) {
       expect(errorMessage(new ApiError(status, code, 'raw'), t)).toBe(ru[`error.${code}`]);
     }

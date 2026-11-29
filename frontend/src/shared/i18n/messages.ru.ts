@@ -125,6 +125,8 @@ export const ru = {
   'error.ACCOUNT_BLOCKED': 'Аккаунт заблокирован. Обратитесь в поддержку.',
   'error.ACCOUNT_LOCKED': 'Слишком много неудачных попыток входа. Попробуйте позже.',
   'error.PASSWORD_TOO_COMMON': 'Этот пароль слишком распространён. Придумайте другой.',
+  'error.PASSWORD_UNCHANGED': 'Новый пароль должен отличаться от текущего.',
+  'error.PASSWORD_CHANGE_REQUIRED': 'Сначала смените пароль.',
   'error.INVALID_CURRENT_PASSWORD': 'Текущий пароль указан неверно.',
   'error.VALIDATION_FAILED': 'Проверьте введённые данные.',
   'error.SEAT_NOT_AVAILABLE': 'Место {seat} только что заняли. Выберите другое.',

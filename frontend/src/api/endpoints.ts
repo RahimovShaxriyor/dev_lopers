@@ -1,4 +1,4 @@
-import { REFRESH_MODE_HEADER, request } from './http';
+import { REFRESH_MODE_HEADER, request, SLOW_TIMEOUT_MS } from './http';
 import type { BookingDto, EventDto, Page, PaymentDto, SeatDto, TicketDto, TokenDto, UserDto } from './types';
 
 /** Typed calls of the backend API, one function per endpoint. */
@@ -38,7 +38,8 @@ export const api = {
   booking: (id: number) => request<BookingDto>(`/bookings/${id}`),
   cancelBooking: (id: number) => request<BookingDto>(`/bookings/${id}/cancel`, { method: 'POST' }),
   /** Full refund of a paid booking before the event starts: REFUNDED, or REFUNDING while the backend retries. */
-  refundBooking: (id: number) => request<BookingDto>(`/bookings/${id}/refund`, { method: 'POST' }),
+  refundBooking: (id: number) =>
+    request<BookingDto>(`/bookings/${id}/refund`, { method: 'POST', timeoutMs: SLOW_TIMEOUT_MS }),
   /** Own bookings, newest first (size at most 100). */
   myBookings: (page = 0, size = 20) => request<Page<BookingDto>>(`/bookings?page=${page}&size=${size}`),
 
@@ -48,6 +49,7 @@ export const api = {
       method: 'POST',
       body: { bookingId, cardToken },
       headers: { 'Idempotency-Key': idempotencyKey },
+      timeoutMs: SLOW_TIMEOUT_MS,
     }),
 
   /** Own payments, newest first (size at most 100). */

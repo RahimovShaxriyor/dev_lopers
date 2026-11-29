@@ -1,5 +1,7 @@
 package uz.devlopers.payment.service;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Metrics;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -33,6 +35,10 @@ import uz.devlopers.payment.repository.PaymentRepository;
 public class PaymentConfirmationService {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentConfirmationService.class);
+    /** Prometheus: payments_needs_attention_total - alert when it grows. */
+    private static final Counter NEEDS_ATTENTION = Counter.builder("payments.needs_attention")
+            .description("Payments whose background work kept failing and need a person to look at them")
+            .register(Metrics.globalRegistry);
     private static final int MAX_BACKOFF_DOUBLINGS = 20;
 
     private final PaymentRepository paymentRepository;
@@ -217,7 +223,8 @@ public class PaymentConfirmationService {
     private void markNeedsAttention(Payment payment, String reason, int attempts) {
         if (paymentRepository.markNeedsAttention(payment.getId(), payment.getStatus(), reason, attempts,
                 clock.instant()) == 1) {
-            // a stable marker for log alerts until metrics exist (stage 6)
+            // a stable marker for log alerts, and a counter for metric alerts
+            NEEDS_ATTENTION.increment();
             log.error("NEEDS_ATTENTION payment={} booking={} status={} attempts={} reason={}",
                     payment.getId(), payment.getBookingId(), payment.getStatus(), attempts, reason);
         }

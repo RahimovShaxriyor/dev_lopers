@@ -22,10 +22,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import uz.devlopers.common.config.InsecureConfigurationException;
+import uz.devlopers.common.config.ProductionProfileGuard;
 import uz.devlopers.common.security.JwtProperties;
 import uz.devlopers.common.security.JwtValidation;
 
@@ -40,9 +44,15 @@ public class JwtKeyConfig {
     private static final Logger log = LoggerFactory.getLogger(JwtKeyConfig.class);
 
     @Bean
-    public RSAKey signingKey(IdentityProperties properties) throws GeneralSecurityException, IOException,
-            JOSEException {
+    public RSAKey signingKey(IdentityProperties properties, Environment environment)
+            throws GeneralSecurityException, IOException, JOSEException {
         KeyPair keyPair;
+        if (properties.privateKeyFile().isBlank()
+                && environment.acceptsProfiles(Profiles.of(ProductionProfileGuard.PROD))) {
+            throw new InsecureConfigurationException("identity.private-key-file (JWT_PRIVATE_KEY_FILE) is not set in the "
+                    + "prod profile", "Create a key with scripts/generate-jwt-key.sh and start with "
+                    + "-f docker-compose.jwt-key.yml (see README, Production).");
+        }
         if (properties.privateKeyFile().isBlank()) {
             log.warn("identity.private-key-file is not set: using a temporary RSA key. All tokens become invalid "
                     + "after a restart and several instances cannot share tokens. Do not use this in production.");

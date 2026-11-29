@@ -126,6 +126,8 @@ export const uz: Record<MessageKey, string> = {
   'error.ACCOUNT_BLOCKED': 'Hisob bloklangan. Qoʻllab-quvvatlash xizmatiga murojaat qiling.',
   'error.ACCOUNT_LOCKED': 'Kirishga juda koʻp muvaffaqiyatsiz urinish boʻldi. Keyinroq qayta urinib koʻring.',
   'error.PASSWORD_TOO_COMMON': 'Bu parol juda keng tarqalgan. Boshqasini tanlang.',
+  'error.PASSWORD_UNCHANGED': 'Yangi parol joriy paroldan farq qilishi kerak.',
+  'error.PASSWORD_CHANGE_REQUIRED': 'Avval parolingizni almashtiring.',
   'error.INVALID_CURRENT_PASSWORD': 'Joriy parol notoʻgʻri.',
   'error.VALIDATION_FAILED': 'Kiritilgan maʼlumotlarni tekshiring.',
   'error.SEAT_NOT_AVAILABLE': '{seat} joyi hozirgina band qilindi. Boshqasini tanlang.',

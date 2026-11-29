@@ -54,7 +54,7 @@ import uz.devlopers.ticket.repository.TicketRepository;
 import uz.devlopers.ticket.service.TicketService;
 
 @SpringBootTest(properties = {"ticket.qr.secret=test-qr-secret-0123456789abcdef0123456789",
-        "security.service-client.client-secret=test-secret"})
+        "security.service-client.client-secret=test-service-secret-0123456789abcdef"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class TicketControllerIntegrationTest {

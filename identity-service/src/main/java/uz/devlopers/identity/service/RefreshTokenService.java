@@ -1,5 +1,6 @@
 package uz.devlopers.identity.service;
 
+import io.micrometer.core.instrument.Metrics;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -99,6 +100,7 @@ public class RefreshTokenService {
                         create(token.getUserId(), token.getFamilyId(), token.getFamilyCreatedAt()).rawToken()));
             }
             int revoked = repository.revokeFamily(token.getFamilyId(), now);
+            Metrics.counter("auth.refresh_token.reuse").increment(); // Prometheus: auth_refresh_token_reuse_total
             log.warn("Refresh token reuse detected for user {}: revoked {} tokens of family {}",
                     token.getUserId(), revoked, token.getFamilyId());
             auditService.record(null, AuditAction.REFRESH_TOKEN_REUSE, token.getUserId(),

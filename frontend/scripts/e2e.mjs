@@ -82,13 +82,38 @@ async function findEventWithFreeSeats() {
   return null;
 }
 
+/**
+ * A fresh system (CI) makes the first administrator change the password from .env first (403 PASSWORD_CHANGE_REQUIRED
+ * otherwise): with E2E_ALLOW_ADMIN_RESET=1 (CI only) change it and change it back, so the value in .env keeps working.
+ */
+async function adminAccessToken(email, password) {
+  const tokens = await api('/auth/login', { method: 'POST', body: { email, password } });
+  if (!tokens.mustChangePassword) {
+    return tokens.accessToken;
+  }
+  if (process.env.E2E_ALLOW_ADMIN_RESET !== '1') {
+    throw new Error('The administrator must change the password first (on a throwaway system: E2E_ALLOW_ADMIN_RESET=1)');
+  }
+  const changed = await api('/auth/change-password', {
+    method: 'POST',
+    token: tokens.accessToken,
+    body: { currentPassword: password, newPassword: `${password}-e2e` },
+  });
+  const back = await api('/auth/change-password', {
+    method: 'POST',
+    token: changed.accessToken,
+    body: { currentPassword: `${password}-e2e`, newPassword: password },
+  });
+  return back.accessToken;
+}
+
 /** A published event with 6 seats, created by the administrator (repeated runs use up the demo seats). */
 async function createTestEvent() {
   const { email, password } = adminCredentials();
   if (!email || !password) {
     throw new Error('No event with free seats and no admin credentials (ADMIN_EMAIL / ADMIN_PASSWORD)');
   }
-  const { accessToken } = await api('/auth/login', { method: 'POST', body: { email, password } });
+  const accessToken = await adminAccessToken(email, password);
   const startsAt = new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString();
   const event = await api('/events', {
     method: 'POST',

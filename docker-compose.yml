@@ -1,14 +1,22 @@
 # Ticket Booking System - local environment
 #
 #   cp .env.example .env        # then change the passwords
-#   docker compose up -d --build
-#   curl http://localhost:8080/actuator/health
+#   docker compose up -d --build --wait
+#   open http://localhost:3000                   # the web site; the API is under /api
+#
+# HTTPS with a real domain (Caddy, automatic certificates): see README "Production"
+#   docker compose --profile tls up -d --build
 #
 # Users log in through identity-service (/api/auth/**); every other /api/** call needs the access token.
 # Services call each other's /internal/** endpoints with their own service tokens.
 #
-# Only the API gateway is reachable from the network. Service ports and PostgreSQL are bound
-# to 127.0.0.1 for debugging on this machine only (they also serve /internal/** endpoints).
+# Only the web site is reachable from the network. The gateway, the service ports and PostgreSQL are bound
+# to 127.0.0.1 for debugging on this machine only (the services also serve /internal/** endpoints).
+# Actuator (health, /actuator/prometheus) of every Java service listens on port 9091, which is not published:
+# metrics are scraped inside the compose network only.
+#
+# Memory: every Java service runs with -XX:MaxRAMPercentage=75, so its heap is 3/4 of mem_limit.
+# Logs: json-file, at most 3 x 10 MB per container (docker compose logs still works).
 
 name: ticket-booking
 
@@ -24,10 +32,27 @@ x-service-healthcheck: &service-healthcheck
   retries: 12
   start_period: 40s
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Shared by the Java services: actuator on its own port (not published), traceId in every log line
+x-java-env: &java-env
+  MANAGEMENT_SERVER_PORT: "9091"
+  # /actuator/prometheus only on that internal port (without it, metrics stay off)
+  MANAGEMENT_EXPOSE: health,info,prometheus
+  # dev = demo events and seats; prod = production checks and settings (README "Production")
+  SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
+
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17.12-alpine
     restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    cpus: 1.0
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -50,8 +75,11 @@ services:
       retries: 20
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4-alpine
     restart: unless-stopped
+    logging: *logging
+    mem_limit: 128m
+    cpus: 0.5
     # rate-limit counters only: nothing to persist
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     healthcheck:
@@ -65,8 +93,11 @@ services:
       context: .
       dockerfile: identity-service/Dockerfile
     restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    cpus: 1.0
     environment:
-      <<: *jwt-env
+      <<: [*jwt-env, *java-env]
       DB_URL: jdbc:postgresql://postgres:5432/identity_db
       DB_USERNAME: identity_user
       DB_PASSWORD: ${IDENTITY_DB_PASSWORD}
@@ -85,16 +116,18 @@ services:
       - "127.0.0.1:8086:8086"
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8086/actuator/health/readiness | grep -q UP"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9091/actuator/health/readiness | grep -q UP"]
 
   event-service:
     build:
       context: .
       dockerfile: event-service/Dockerfile
     restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    cpus: 1.0
     environment:
-      <<: *jwt-env
-      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
+      <<: [*jwt-env, *java-env]
       DB_URL: jdbc:postgresql://postgres:5432/event_db
       DB_USERNAME: event_user
       DB_PASSWORD: ${EVENT_DB_PASSWORD}
@@ -105,16 +138,18 @@ services:
       - "127.0.0.1:8081:8081"
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health/readiness | grep -q UP"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9091/actuator/health/readiness | grep -q UP"]
 
   seat-service:
     build:
       context: .
       dockerfile: seat-service/Dockerfile
     restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    cpus: 1.0
     environment:
-      <<: *jwt-env
-      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
+      <<: [*jwt-env, *java-env]
       DB_URL: jdbc:postgresql://postgres:5432/seat_db
       DB_USERNAME: seat_user
       DB_PASSWORD: ${SEAT_DB_PASSWORD}
@@ -132,15 +167,18 @@ services:
       - "127.0.0.1:8082:8082"
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/actuator/health/readiness | grep -q UP"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9091/actuator/health/readiness | grep -q UP"]
 
   ticket-service:
     build:
       context: .
       dockerfile: ticket-service/Dockerfile
     restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    cpus: 1.0
     environment:
-      <<: *jwt-env
+      <<: [*jwt-env, *java-env]
       DB_URL: jdbc:postgresql://postgres:5432/ticket_db
       DB_USERNAME: ticket_user
       DB_PASSWORD: ${TICKET_DB_PASSWORD}
@@ -159,15 +197,18 @@ services:
       - "127.0.0.1:8085:8085"
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8085/actuator/health/readiness | grep -q UP"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9091/actuator/health/readiness | grep -q UP"]
 
   booking-service:
     build:
       context: .
       dockerfile: booking-service/Dockerfile
     restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    cpus: 1.0
     environment:
-      <<: *jwt-env
+      <<: [*jwt-env, *java-env]
       DB_URL: jdbc:postgresql://postgres:5432/booking_db
       DB_USERNAME: booking_user
       DB_PASSWORD: ${BOOKING_DB_PASSWORD}
@@ -193,15 +234,18 @@ services:
       - "127.0.0.1:8083:8083"
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8083/actuator/health/readiness | grep -q UP"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9091/actuator/health/readiness | grep -q UP"]
 
   payment-service:
     build:
       context: .
       dockerfile: payment-service/Dockerfile
     restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    cpus: 1.0
     environment:
-      <<: *jwt-env
+      <<: [*jwt-env, *java-env]
       DB_URL: jdbc:postgresql://postgres:5432/payment_db
       DB_USERNAME: payment_user
       DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
@@ -219,15 +263,18 @@ services:
       - "127.0.0.1:8084:8084"
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8084/actuator/health/readiness | grep -q UP"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9091/actuator/health/readiness | grep -q UP"]
 
   api-gateway:
     build:
       context: .
       dockerfile: api-gateway/Dockerfile
     restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    cpus: 1.0
     environment:
-      <<: *jwt-env
+      <<: [*jwt-env, *java-env]
       IDENTITY_SERVICE_URL: http://identity-service:8086
       EVENT_SERVICE_URL: http://event-service:8081
       SEAT_SERVICE_URL: http://seat-service:8082
@@ -235,41 +282,38 @@ services:
       PAYMENT_SERVICE_URL: http://payment-service:8084
       TICKET_SERVICE_URL: http://ticket-service:8085
       REDIS_HOST: redis
-      # visitors come through the nginx of the web site: take their IP from X-Forwarded-For
+      # visitors come through the nginx of the web site (or Caddy with the tls profile): their IP is taken from
+      # X-Forwarded-For, but only on requests that come from those two containers
       RATE_LIMIT_TRUSTED_PROXIES: 1
+      RATE_LIMIT_TRUSTED_PROXY_HOSTS: web,caddy
       RATE_LIMIT_AUTH_PER_SECOND: ${RATE_LIMIT_AUTH_PER_SECOND:-2}
       RATE_LIMIT_AUTH_BURST: ${RATE_LIMIT_AUTH_BURST:-20}
       RATE_LIMIT_IP_PER_SECOND: ${RATE_LIMIT_IP_PER_SECOND:-50}
       RATE_LIMIT_IP_BURST: ${RATE_LIMIT_IP_BURST:-100}
       RATE_LIMIT_USER_PER_SECOND: ${RATE_LIMIT_USER_PER_SECOND:-20}
       RATE_LIMIT_USER_BURST: ${RATE_LIMIT_USER_BURST:-40}
+    # only what the gateway itself needs to start (token keys, rate limits); a business service that is still
+    # starting or down gives 503 SERVICE_UNAVAILABLE for its routes only
     depends_on:
       redis:
         condition: service_healthy
       identity-service:
-        condition: service_healthy
-      event-service:
-        condition: service_healthy
-      seat-service:
-        condition: service_healthy
-      booking-service:
-        condition: service_healthy
-      payment-service:
-        condition: service_healthy
-      ticket-service:
         condition: service_healthy
     ports:
       # direct API access only from this machine; the public entry is the web site (nginx)
       - "127.0.0.1:${GATEWAY_HOST_PORT:-8080}:8080"
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9091/actuator/health/readiness | grep -q UP"]
 
   # The web site: React app + /api proxied to the gateway (one origin, no CORS)
   web:
     build:
       context: frontend
     restart: unless-stopped
+    logging: *logging
+    mem_limit: 64m
+    cpus: 0.5
     depends_on:
       api-gateway:
         condition: service_healthy
@@ -281,5 +325,34 @@ services:
       timeout: 3s
       retries: 12
 
+  # HTTPS in front of the web site (decision D7): only with  docker compose --profile tls up -d
+  # Automatic certificates (Let's Encrypt) for CHIPTA_DOMAIN; the domain's DNS must point here and ports 80/443 be open.
+  # /api goes straight to the gateway (Caddy writes the visitor address into X-Forwarded-For), the rest to the web site.
+  caddy:
+    image: caddy:2.10-alpine
+    profiles: ["tls"]
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 128m
+    cpus: 0.5
+    environment:
+      CHIPTA_DOMAIN: ${CHIPTA_DOMAIN:-localhost}
+      CHIPTA_HSTS: ${CHIPTA_HSTS:-max-age=31536000; includeSubDomains}
+    depends_on:
+      web:
+        condition: service_healthy
+      api-gateway:
+        condition: service_healthy
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+      - "${CADDY_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
 volumes:
   postgres-data:
+  caddy-data:
+  caddy-config:

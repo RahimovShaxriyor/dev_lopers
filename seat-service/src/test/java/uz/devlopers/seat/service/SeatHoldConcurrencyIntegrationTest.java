@@ -36,7 +36,7 @@ import uz.devlopers.seat.repository.SeatRepository;
 
 /** Many users try to hold the same seat at the same moment: only one may win. */
 @SpringBootTest(properties = {"seat.scheduling.enabled=false",
-        "security.service-client.client-secret=test-secret"})
+        "security.service-client.client-secret=test-service-secret-0123456789abcdef"})
 @Import(TestcontainersConfiguration.class)
 class SeatHoldConcurrencyIntegrationTest {
 

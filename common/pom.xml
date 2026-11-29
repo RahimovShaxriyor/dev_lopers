@@ -14,6 +14,11 @@
     <name>common</name>
     <description>Technical code shared by the Spring MVC services (errors, clock, HTTP clients, JWT security). No business logic.</description>
 
+    <properties>
+        <!-- most of this module is exercised by the services' integration tests, which JaCoCo counts in their modules -->
+        <jacoco.minimum.line.coverage>0.25</jacoco.minimum.line.coverage>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -36,6 +41,20 @@
         <dependency>
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+        </dependency>
+        <!-- Metrics for Prometheus (/actuator/prometheus) and tracing: traceId/spanId in every log line, propagated to other
+             services (W3C traceparent) by the HTTP clients. Spans are not exported anywhere yet. -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-micrometer-tracing-opentelemetry</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-otel</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

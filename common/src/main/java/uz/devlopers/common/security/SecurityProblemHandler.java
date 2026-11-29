@@ -23,7 +23,9 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>401 {@code INVALID_TOKEN} - a token was sent but it is forged, expired or not for this system;
  *       the client should refresh it or log in again;</li>
  *   <li>401 {@code UNAUTHORIZED} - no token at all;</li>
- *   <li>403 {@code FORBIDDEN} - valid token, but the role is not enough.</li>
+ *   <li>403 {@code FORBIDDEN} - valid token, but the role is not enough;</li>
+ *   <li>403 {@code PASSWORD_CHANGE_REQUIRED} - the user must change the password first
+ *       ({@link PasswordChangeRequiredFilter}).</li>
  * </ul>
  */
 public class SecurityProblemHandler implements AuthenticationEntryPoint, AccessDeniedHandler {
@@ -49,6 +51,11 @@ public class SecurityProblemHandler implements AuthenticationEntryPoint, AccessD
     public void handle(HttpServletRequest request, HttpServletResponse response,
                        AccessDeniedException exception) throws IOException {
         write(response, request, HttpStatus.FORBIDDEN, "FORBIDDEN", "Not enough permissions for this operation");
+    }
+
+    public void passwordChangeRequired(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        write(response, request, HttpStatus.FORBIDDEN, PasswordChangeRequiredFilter.CODE,
+                "Change your password first (POST /api/auth/change-password)");
     }
 
     private void write(HttpServletResponse response, HttpServletRequest request, HttpStatus status,

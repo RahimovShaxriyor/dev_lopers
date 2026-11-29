@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import uz.devlopers.common.config.InsecureConfigurationException;
 
 class QrTokensTest {
 
@@ -44,5 +45,9 @@ class QrTokensTest {
     void missingOrShortSecretFailsFast() {
         assertThatThrownBy(() -> new QrTokens("")).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> new QrTokens("short")).isInstanceOf(IllegalStateException.class);
+        // the placeholder of .env.example is refused even when it is long enough
+        assertThatThrownBy(() -> new QrTokens("change-me-change-me-change-me-change-me"))
+                .isInstanceOf(InsecureConfigurationException.class)
+                .hasMessageContaining("placeholder");
     }
 }

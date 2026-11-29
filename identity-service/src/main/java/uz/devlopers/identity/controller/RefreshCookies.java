@@ -46,8 +46,7 @@ public class RefreshCookies {
             return tokens;
         }
         response.addHeader(HttpHeaders.SET_COOKIE, cookie(tokens.refreshToken(), ttl).toString());
-        return new TokenResponse(tokens.accessToken(), tokens.tokenType(), tokens.expiresIn(), null,
-                tokens.refreshExpiresIn());
+        return tokens.withoutRefreshToken();
     }
 
     public void clear(HttpServletResponse response) {

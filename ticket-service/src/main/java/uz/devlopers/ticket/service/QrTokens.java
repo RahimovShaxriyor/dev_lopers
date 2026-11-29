@@ -11,6 +11,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import uz.devlopers.common.config.SecretChecks;
 
 /**
  * QR tokens of tickets.
@@ -25,16 +26,13 @@ import org.springframework.stereotype.Component;
 @Component
 public class QrTokens {
 
-    static final int MIN_SECRET_LENGTH = 32;
     private static final String HMAC = "HmacSHA256";
 
     private final SecretKeySpec key;
 
     public QrTokens(@Value("${ticket.qr.secret:}") String secret) {
-        if (secret == null || secret.length() < MIN_SECRET_LENGTH) {
-            throw new IllegalStateException(
-                    "ticket.qr.secret (QR_TOKEN_SECRET) must be set, at least " + MIN_SECRET_LENGTH + " characters");
-        }
+        // set, at least 32 characters, not the placeholder from .env.example
+        SecretChecks.requireStrongSecret("ticket.qr.secret (QR_TOKEN_SECRET)", secret);
         this.key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), HMAC);
     }
 

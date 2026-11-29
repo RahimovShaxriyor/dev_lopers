@@ -1,5 +1,6 @@
 package uz.devlopers.identity.service;
 
+import io.micrometer.core.instrument.Metrics;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
@@ -78,8 +79,15 @@ public class AuthService {
         return userMapper.toResponse(createUser(request.email(), request.password(), EnumSet.of(Role.USER)));
     }
 
-    /** Used by registration and by the admin bootstrap. */
+    /** Used by registration. */
     public User createUser(String rawEmail, String password, EnumSet<Role> roles) {
+        return createUser(rawEmail, password, roles, false);
+    }
+
+    /**
+     * Used by registration and by the admin bootstrap ({@code mustChangePassword=true}: the password comes from .env).
+     */
+    public User createUser(String rawEmail, String password, EnumSet<Role> roles, boolean mustChangePassword) {
         passwordPolicy.check(password);
         String email = normalizeEmail(rawEmail);
         if (userRepository.existsByEmail(email)) {
@@ -91,6 +99,7 @@ public class AuthService {
         user.setEmail(email);
         user.setPasswordHash(passwordEncoder.encode(password));
         user.setRoles(roles);
+        user.setMustChangePassword(mustChangePassword);
         user.setCreatedAt(now);
         user.setUpdatedAt(now);
         try {
@@ -150,7 +159,8 @@ public class AuthService {
      * Changes the password of the logged-in user. The current password is required (a stolen access token alone is
      * not enough); wrong current passwords count towards the lockout of the e-mail like wrong logins. Every refresh
      * token family of the user is revoked (all devices are logged out) and this device gets a new family.
-     * The checks run outside the transaction (a counted failure must stay counted); the change itself (password,
+     * The new password must differ from the current one (PASSWORD_UNCHANGED); a forced change (must_change_password)
+     * ends here. The checks run outside the transaction (a counted failure must stay counted); the change itself (password,
      * revocation, audit entry, new family) is one transaction.
      */
     public TokenResponse changePassword(CurrentUser currentUser, ChangePasswordRequest request) {
@@ -165,8 +175,14 @@ public class AuthService {
             logFailure(emailHash, "wrong_current_password");
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_CURRENT_PASSWORD", "The current password is wrong");
         }
-        passwordPolicy.check(request.newPassword());
+        // the current password was right: a refused NEW password must not count towards the lockout
         loginLockout.clear(emailHash);
+        passwordPolicy.check(request.newPassword());
+        if (passwordEncoder.matches(request.newPassword(), user.getPasswordHash())) {
+            // a forced change (first administrator) must really replace the password from .env
+            throw new ApiException(HttpStatus.BAD_REQUEST, "PASSWORD_UNCHANGED",
+                    "The new password must differ from the current one");
+        }
         String newHash = passwordEncoder.encode(request.newPassword());
         return transaction.execute(status -> {
             User fresh = userRepository.findById(user.getId())
@@ -175,6 +191,7 @@ public class AuthService {
                 throw accountBlocked(); // blocked meanwhile (a block committed later fails on the version instead)
             }
             fresh.setPasswordHash(newHash);
+            fresh.setMustChangePassword(false);
             fresh.setUpdatedAt(clock.instant());
             userRepository.saveAndFlush(fresh);
             int revoked = refreshTokenService.revokeAllOfUser(fresh.getId());
@@ -197,13 +214,13 @@ public class AuthService {
             throw new UnauthorizedException("INVALID_CLIENT", "Invalid client credentials");
         }
         AccessTokenIssuer.IssuedToken token = accessTokenIssuer.forService(clientId);
-        return new TokenResponse(token.value(), TokenResponse.BEARER, token.expiresInSeconds(), null, null);
+        return new TokenResponse(token.value(), TokenResponse.BEARER, token.expiresInSeconds(), null, null, null);
     }
 
     private TokenResponse tokens(User user, String refreshToken) {
         AccessTokenIssuer.IssuedToken access = accessTokenIssuer.forUser(user);
         return new TokenResponse(access.value(), TokenResponse.BEARER, access.expiresInSeconds(),
-                refreshToken, refreshTokenService.ttlSeconds());
+                refreshToken, refreshTokenService.ttlSeconds(), user.isMustChangePassword());
     }
 
     public static String normalizeEmail(String email) {
@@ -211,6 +228,8 @@ public class AuthService {
     }
 
     private static void logFailure(String emailHash, String reason) {
+        // Prometheus: auth_login_failed_total{reason=...}
+        Metrics.counter("auth.login.failed", "reason", reason).increment();
         log.warn("login_failed emailHash={} ip={} reason={}", LoginLockout.shortHash(emailHash), ClientIp.current(),
                 reason);
     }

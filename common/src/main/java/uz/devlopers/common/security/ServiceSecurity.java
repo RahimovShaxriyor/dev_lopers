@@ -11,6 +11,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.annotation.web.configurers.AuthorizeHttpRequestsConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 
@@ -28,7 +29,8 @@ import org.springframework.security.web.access.intercept.RequestAuthorizationCon
  * }</pre>
  *
  * Order of checks: health endpoints and the OpenAPI description are open, then the service rules, then /internal/** needs the
- * SERVICE role, and everything else needs a valid token. Each service also lists which services may call each of its
+ * SERVICE role, and everything else needs a valid token. A token of a user who must change the password works only for
+ * change-password and /api/users/me ({@link PasswordChangeRequiredFilter}). Each service also lists which services may call each of its
  * /internal/** endpoints ({@link #serviceClients}), so a service token of one service cannot call another service's
  * internal API it has no business with. No sessions and no cookies: every request
  * carries its own access token, so CSRF protection is not needed.
@@ -56,6 +58,9 @@ public class ServiceSecurity {
                 .authorizeHttpRequests(rules -> {
                     rules.requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info", "/error")
                             .permitAll();
+                    // metrics: in docker compose actuator listens on its own port (MANAGEMENT_SERVER_PORT), which is
+                    // neither published nor routed by the gateway
+                    rules.requestMatchers("/actuator/prometheus").permitAll();
                     // OpenAPI description (read by the gateway's Swagger UI); switch off with SPRINGDOC_API_DOCS_ENABLED=false
                     rules.requestMatchers("/v3/api-docs", "/v3/api-docs/**").permitAll();
                     serviceRules.customize(rules);
@@ -68,7 +73,9 @@ public class ServiceSecurity {
                         .accessDeniedHandler(problemHandler))
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint(problemHandler)
-                        .accessDeniedHandler(problemHandler));
+                        .accessDeniedHandler(problemHandler))
+                // after the token is checked, before the endpoint rules
+                .addFilterAfter(new PasswordChangeRequiredFilter(problemHandler), BearerTokenAuthenticationFilter.class);
         return http.build();
     }
 

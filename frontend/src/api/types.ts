@@ -81,6 +81,8 @@ export interface TicketDto {
 export interface TokenDto {
   accessToken: string;
   expiresIn: number;
+  /** True for the first administrator until the password from .env is changed (other calls: 403 PASSWORD_CHANGE_REQUIRED). */
+  mustChangePassword?: boolean;
 }
 
 /** BLOCKED: login and refresh are refused (ACCOUNT_BLOCKED). */
@@ -92,4 +94,6 @@ export interface UserDto {
   roles: string[];
   /** Optional: older backends do not send it. */
   status?: UserStatus;
+  /** Optional: see TokenDto.mustChangePassword. */
+  mustChangePassword?: boolean;
 }

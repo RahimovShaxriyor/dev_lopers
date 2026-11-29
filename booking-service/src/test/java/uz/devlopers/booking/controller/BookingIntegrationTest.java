@@ -59,7 +59,7 @@ import uz.devlopers.common.exception.ServiceUnavailableException;
 @SpringBootTest(properties = {"booking.scheduling.enabled=false", "booking.expiry.grace=PT0S",
         "booking.refund.base-delay=PT0.001S", "booking.refund.max-delay=PT0.004S",
         "booking.refund.first-check-after=PT0.001S",
-        "security.service-client.client-secret=test-secret"})
+        "security.service-client.client-secret=test-service-secret-0123456789abcdef"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class BookingIntegrationTest {

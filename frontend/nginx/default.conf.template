@@ -34,7 +34,8 @@ server {
         # the visitor's address, overwriting anything the client sent (the gateway trusts exactly one proxy)
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 30s;
+        # longer than the gateway's slowest route (payment, refund: 40 s), so the gateway answers first (504 as JSON)
+        proxy_read_timeout 45s;
     }
 
     # Files with a content hash in the name never change: cache for a year

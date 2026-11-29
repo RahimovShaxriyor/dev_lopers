@@ -32,7 +32,7 @@ import uz.devlopers.seat.dto.EventSummary;
 import uz.devlopers.seat.repository.SeatRepository;
 
 @SpringBootTest(properties = {"seat.scheduling.enabled=false",
-        "security.service-client.client-secret=test-secret"})
+        "security.service-client.client-secret=test-service-secret-0123456789abcdef"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class SeatControllerIntegrationTest {

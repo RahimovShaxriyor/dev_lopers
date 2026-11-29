@@ -68,6 +68,7 @@ class ApiGatewayRoutingTest {
         });
         fakeServices.createContext("/api/auth", exchange -> send(exchange, 200, "{" + seenHeaders(exchange) + "}"));
         fakeServices.createContext("/api/admin/audit", exchange -> send(exchange, 200, "{" + seenHeaders(exchange) + "}"));
+        fakeServices.createContext("/api/users", exchange -> send(exchange, 200, "{" + seenHeaders(exchange) + "}"));
         fakeServices.createContext("/api/events", exchange -> {
             boolean found = exchange.getRequestURI().getPath().equals("/api/events/1");
             send(exchange, found ? 200 : 404, found
@@ -121,6 +122,43 @@ class ApiGatewayRoutingTest {
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.seenClientIp").isEqualTo("127.0.0.1");
+    }
+
+    @Test
+    void requestIdIsPassedOnAndReturnedAndTheTraceContinuesInTheService() {
+        webTestClient.get().uri("/api/events/1").header("X-Request-Id", "support-42")
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Request-Id", "support-42")
+                .expectBody()
+                .jsonPath("$.seenRequestId").isEqualTo("support-42")
+                // W3C trace context: the service logs the same traceId as the gateway
+                .jsonPath("$.seenTraceparent").value(value ->
+                        org.assertj.core.api.Assertions.assertThat((String) value).matches("00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}"));
+        // no id or an id that does not look like one: the gateway makes a new one, also for its own errors
+        var generated = webTestClient.get().uri("/api/bookings/1").header("X-Request-Id", "bad id\twith spaces")
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .returnResult(String.class).getResponseHeaders().getFirst("X-Request-Id");
+        org.assertj.core.api.Assertions.assertThat(generated).matches("[0-9a-f-]{36}");
+    }
+
+    @Test
+    void userWhoMustChangeThePasswordReachesOnlyMeAndAuth() {
+        // one token per request: the per-user limit of this test is a burst of 3
+        java.util.function.IntFunction<String> token = i -> TestTokens.sign(TestTokens.KEY, claims -> claims
+                .subject("first-admin-" + i).claim("roles", java.util.List.of("USER", "ADMIN"))
+                .claim("pwd_change_required", true));
+        webTestClient.get().uri("/api/admin/audit").header("Authorization", "Bearer " + token.apply(1)).exchange()
+                .expectStatus().isForbidden()
+                .expectBody().jsonPath("$.code").isEqualTo("PASSWORD_CHANGE_REQUIRED");
+        webTestClient.get().uri("/api/bookings/1").header("Authorization", "Bearer " + token.apply(2)).exchange()
+                .expectStatus().isForbidden();
+        webTestClient.get().uri("/api/users/me").header("Authorization", "Bearer " + token.apply(3)).exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.seenUser").isEqualTo("first-admin-3");
+        webTestClient.put().uri("/api/users/me").header("Authorization", "Bearer " + token.apply(4)).exchange()
+                .expectStatus().isForbidden();
     }
 
     @Test
@@ -316,7 +354,9 @@ class ApiGatewayRoutingTest {
         return "\"seenUser\":\"" + headers.getFirst("X-User-Id") + "\","
                 + "\"seenRoles\":\"" + headers.getFirst("X-User-Roles") + "\","
                 + "\"seenAuthorization\":\"" + (headers.getFirst("Authorization") != null ? "present" : "absent") + "\","
-                + "\"seenClientIp\":\"" + headers.getFirst("X-Client-Ip") + "\"";
+                + "\"seenClientIp\":\"" + headers.getFirst("X-Client-Ip") + "\","
+                + "\"seenRequestId\":\"" + headers.getFirst("X-Request-Id") + "\","
+                + "\"seenTraceparent\":\"" + headers.getFirst("traceparent") + "\"";
     }
 
     private static void send(HttpExchange exchange, int status, String body) throws IOException {

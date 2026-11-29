@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -26,13 +27,18 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * Converts every error into one JSON shape (RFC 9457 Problem Details):
- * {@code {title, status, detail, instance, code, timestamp, errors?} ("type" is omitted when it is about:blank)}.
+ * {@code {title, status, detail, instance, code, timestamp, errors?, traceId?} ("type" is omitted when it is about:blank)}.
  * The same shape is used by all services and by the API gateway.
+ * <p>Every 5xx is logged; the log line carries the traceId of the request (tracing puts it into the logging context),
+ * and the response has the same {@code traceId}, so a reported error can be found in the logs of every service it
+ * passed through.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    /** Logging context key that Micrometer Tracing fills for the current request. */
+    static final String TRACE_ID = "traceId";
 
     /** 5xx business errors (a downstream service is down) are logged: the client sees only the code and a short text. */
     @ExceptionHandler(ApiException.class)
@@ -134,6 +140,10 @@ public class GlobalExceptionHandler {
         problem.setInstance(URI.create(request.getRequestURI()));
         problem.setProperty("code", code);
         problem.setProperty("timestamp", Instant.now());
+        String traceId = MDC.get(TRACE_ID);
+        if (status.is5xxServerError() && traceId != null) {
+            problem.setProperty(TRACE_ID, traceId);
+        }
         if (errors != null && !errors.isEmpty()) {
             problem.setProperty("errors", errors);
         }

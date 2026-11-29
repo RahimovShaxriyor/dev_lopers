@@ -1,5 +1,7 @@
 package uz.devlopers.booking.service;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Metrics;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -45,6 +47,10 @@ import uz.devlopers.common.exception.ServiceUnavailableException;
 public class BookingRefundService {
 
     private static final Logger log = LoggerFactory.getLogger(BookingRefundService.class);
+    /** Prometheus: bookings_refund_needs_attention_total - alert when it grows. */
+    private static final Counter NEEDS_ATTENTION = Counter.builder("bookings.refund.needs_attention")
+            .description("Refunds that keep failing and need a person to look at them")
+            .register(Metrics.globalRegistry);
     private static final int MAX_BACKOFF_DOUBLINGS = 20;
     private static final String TICKET_ALREADY_USED = "TICKET_ALREADY_USED";
 
@@ -209,7 +215,8 @@ public class BookingRefundService {
         Instant now = clock.instant();
         bookingRepository.scheduleRefundRetry(booking.getId(), attempts, now.plus(delay), now);
         if (refused || attempts == attentionAfter) {
-            // a stable marker for log alerts until metrics exist (stage 6)
+            // a stable marker for log alerts, and a counter for metric alerts
+            NEEDS_ATTENTION.increment();
             log.error("NEEDS_ATTENTION booking={} payment={} status=REFUNDING attempts={} reason={}",
                     booking.getId(), booking.getPaymentId(), attempts, reason);
         }

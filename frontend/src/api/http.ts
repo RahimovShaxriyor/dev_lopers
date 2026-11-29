@@ -14,6 +14,8 @@ import type { TokenDto } from './types';
 const API_BASE = '/api';
 export const REFRESH_MODE_HEADER = { 'X-Refresh-Mode': 'cookie' } as const;
 const TIMEOUT_MS = 20_000;
+/** Payments and refunds wait for the provider and other services: the gateway allows them 40 s. */
+export const SLOW_TIMEOUT_MS = 45_000;
 
 let accessToken: string | null = null;
 let refreshing: Promise<boolean> | null = null;
@@ -47,6 +49,8 @@ export interface RequestOptions {
   /** Default true: send the access token and refresh it on 401. */
   auth?: boolean;
   signal?: AbortSignal;
+  /** Default 20 s; payments and refunds use SLOW_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -99,7 +103,7 @@ async function send(path: string, options: RequestOptions, auth: boolean): Promi
   if (auth && accessToken) {
     headers.Authorization = `Bearer ${accessToken}`;
   }
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS);
   try {
     return await fetch(API_BASE + path, {
       method: options.method ?? 'GET',

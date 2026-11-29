@@ -1,5 +1,6 @@
 package uz.devlopers.identity.service;
 
+import io.micrometer.core.instrument.Metrics;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -73,6 +74,7 @@ public class LoginLockout {
         }
         int attempts = repository.countAttempt(emailHash, now, now.minus(settings.lockDuration()));
         if (repository.lockIfReached(emailHash, settings.maxFailures(), now, now.plus(settings.lockDuration())) > 0) {
+            Metrics.counter("auth.login.locked").increment(); // Prometheus: auth_login_locked_total
             log.warn("login_locked emailHash={} for {}", shortHash(emailHash), settings.lockDuration());
         }
         if (attempts > settings.maxFailures()) {

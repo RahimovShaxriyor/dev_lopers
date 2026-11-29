@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
+import uz.devlopers.common.config.SecretChecks;
 
 /**
  * Settings of identity-service ({@code identity.*}).
@@ -18,7 +19,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                              tabs of one browser); one more use inside the grace is treated as theft
  * @param loginLockout    temporary lock of an e-mail after too many wrong passwords
  * @param admin           first administrator, created at startup if it does not exist yet
- * @param serviceClients  client id -> secret of services allowed to get a service token; blank secret = disabled
+ * @param serviceClients  client id -> secret of services allowed to get a service token; blank secret = disabled,
+ *                        a set secret must have 32+ characters and must not be the .env.example placeholder
  */
 @ConfigurationProperties("identity")
 public record IdentityProperties(
@@ -34,6 +36,12 @@ public record IdentityProperties(
 
     public IdentityProperties {
         serviceClients = serviceClients == null ? Map.of() : Map.copyOf(serviceClients);
+        // a configured secret must be strong; a blank one switches the client off
+        serviceClients.forEach((clientId, secret) -> {
+            if (secret != null && !secret.isBlank()) {
+                SecretChecks.requireStrongSecret("identity.service-clients." + clientId, secret);
+            }
+        });
     }
 
     /**

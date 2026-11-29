@@ -37,8 +37,14 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import uz.devlopers.identity.TestcontainersConfiguration;
+import uz.devlopers.identity.audit.AuditService;
+import uz.devlopers.identity.config.IdentityProperties;
+import uz.devlopers.identity.entity.User;
 import uz.devlopers.identity.entity.UserStatus;
 import uz.devlopers.identity.repository.UserRepository;
+import uz.devlopers.identity.service.AdminBootstrap;
+import uz.devlopers.identity.service.AuthService;
+import uz.devlopers.identity.service.PasswordPolicy;
 
 /** Real PostgreSQL, real RS256 tokens: every request below goes through the real JWT checks. */
 @SpringBootTest(properties = {
@@ -47,7 +53,7 @@ import uz.devlopers.identity.repository.UserRepository;
         "identity.refresh-reuse-grace=PT0S",
         "identity.admin.email=Admin@Example.com",
         "identity.admin.password=admin-password-1",
-        "identity.service-clients.booking-service=booking-secret-for-tests"
+        "identity.service-clients.booking-service=booking-secret-for-tests-0123456789abcdef"
 })
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -63,6 +69,18 @@ class IdentityIntegrationTest {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private IdentityProperties identityProperties;
+
+    @Autowired
+    private AuthService authService;
+
+    @Autowired
+    private AuditService auditService;
+
+    @Autowired
+    private PasswordPolicy passwordPolicy;
 
     @Test
     void registerLoginAndReadOwnProfile() throws Exception {
@@ -204,6 +222,67 @@ class IdentityIntegrationTest {
     }
 
     @Test
+    void bootstrapAdminMustChangeThePasswordBeforeUsingTheApi() throws Exception {
+        String email = "boot-" + UUID.randomUUID() + "@example.com";
+        IdentityProperties withAdmin = new IdentityProperties(identityProperties.accessTokenTtl(),
+                identityProperties.refreshTokenTtl(), identityProperties.serviceTokenTtl(),
+                identityProperties.privateKeyFile(), identityProperties.refreshFamilyMaxAge(),
+                identityProperties.refreshGraceMaxReuses(), identityProperties.loginLockout(),
+                new IdentityProperties.Admin(email, "bootstrap-password-1"), identityProperties.serviceClients());
+        new AdminBootstrap(withAdmin, userRepository, authService, auditService, passwordPolicy).run(null);
+        assertThat(userRepository.findByEmail(email).orElseThrow().isMustChangePassword()).isTrue();
+
+        String tokens = login(email, "bootstrap-password-1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mustChangePassword").value(true))
+                .andReturn().getResponse().getContentAsString();
+        String access = JsonPath.read(tokens, "$.accessToken");
+        assertThat((Boolean) JsonPath.read(decodePayload(access), "$.pwd_change_required")).isTrue();
+
+        // only /api/users/me and change-password work; the ADMIN role does not help
+        me(access).andExpect(status().isOk()).andExpect(jsonPath("$.mustChangePassword").value(true));
+        audit(access, "size=1")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PASSWORD_CHANGE_REQUIRED"));
+        updateRoles(UUID.randomUUID().toString(), access, "[\"USER\"]")
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PASSWORD_CHANGE_REQUIRED"));
+        // a refresh reads the flag again: still required
+        String refreshed = refresh(JsonPath.read(tokens, "$.refreshToken"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mustChangePassword").value(true))
+                .andReturn().getResponse().getContentAsString();
+        String refreshedAccess = JsonPath.read(refreshed, "$.accessToken");
+
+        // the password from .env cannot simply be kept
+        changePassword(refreshedAccess, "bootstrap-password-1", "bootstrap-password-1")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("PASSWORD_UNCHANGED"));
+        String changed = changePassword(refreshedAccess, "bootstrap-password-1", "a-new-admin-password-1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mustChangePassword").value(false))
+                .andReturn().getResponse().getContentAsString();
+        String newAccess = JsonPath.read(changed, "$.accessToken");
+        assertThat(decodePayload(newAccess)).doesNotContain("pwd_change_required");
+        audit(newAccess, "size=1").andExpect(status().isOk());
+        me(newAccess).andExpect(jsonPath("$.mustChangePassword").value(false));
+        // the old token still carries the claim until it expires: still refused
+        audit(access, "size=1").andExpect(status().isForbidden());
+    }
+
+    @Test
+    void refusedNewPasswordsWithTheRightCurrentOneDoNotLockTheAccount() throws Exception {
+        String email = randomEmail();
+        register(email, PASSWORD).andExpect(status().isCreated());
+        String access = JsonPath.read(login(email, PASSWORD).andReturn().getResponse().getContentAsString(), "$.accessToken");
+        for (int i = 0; i < 6; i++) {
+            changePassword(access, PASSWORD, i % 2 == 0 ? PASSWORD : "password1")
+                    .andExpect(status().isBadRequest());
+        }
+        login(email, PASSWORD).andExpect(status().isOk());
+    }
+
+    @Test
     void onlyAdminCanChangeRolesAndNewRolesComeWithRefresh() throws Exception {
         String email = randomEmail();
         String userId = JsonPath.read(register(email, PASSWORD).andReturn().getResponse().getContentAsString(), "$.id");
@@ -215,8 +294,7 @@ class IdentityIntegrationTest {
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
         // the admin was created at startup from identity.admin.* (e-mail stored in lower case)
-        String adminTokens = login("admin@example.com", "admin-password-1")
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String adminTokens = adminTokens();
         String adminAccess = JsonPath.read(adminTokens, "$.accessToken");
         updateRoles(userId, adminAccess, "[\"ORGANIZER\"]")
                 .andExpect(status().isOk())
@@ -239,7 +317,7 @@ class IdentityIntegrationTest {
 
     @Test
     void serviceTokenNeedsCorrectSecret() throws Exception {
-        String body = mockMvc.perform(serviceToken("booking-service", "booking-secret-for-tests"))
+        String body = mockMvc.perform(serviceToken("booking-service", "booking-secret-for-tests-0123456789abcdef"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.expiresIn").value(300))
                 .andExpect(jsonPath("$.refreshToken").doesNotExist())
@@ -552,8 +630,24 @@ class IdentityIntegrationTest {
     }
 
     private String adminAccess() throws Exception {
-        return JsonPath.read(login("admin@example.com", "admin-password-1")
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.accessToken");
+        return JsonPath.read(adminTokens(), "$.accessToken");
+    }
+
+    /**
+     * Tokens of the administrator created at startup from identity.admin.*. It must change the password first;
+     * these tests are about other things, so the flag is simply cleared in the database (the forced change itself
+     * is tested in bootstrapAdminMustChangeThePasswordBeforeUsingTheApi).
+     */
+    private String adminTokens() throws Exception {
+        User admin = userRepository.findByEmail("admin@example.com").orElseThrow();
+        if (admin.isMustChangePassword()) {
+            admin.setMustChangePassword(false);
+            userRepository.saveAndFlush(admin);
+        }
+        return login("admin@example.com", "admin-password-1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mustChangePassword").value(false))
+                .andReturn().getResponse().getContentAsString();
     }
 
     private ResultActions block(String userId, String accessToken) throws Exception {

@@ -24,6 +24,7 @@ Chipta — бэкенд системы продажи билетов на мер
 - [Архитектура](#архитектура)
 - [Быстрый старт](#быстрый-старт)
 - [Конфигурация](#конфигурация)
+- [Production](#production)
 - [API](#api)
 - [Безопасность](#безопасность)
 - [Разработка](#разработка)
@@ -86,13 +87,15 @@ flowchart LR
 ```bash
 git clone git@github.com:RahimovShaxriyor/dev_lopers.git
 cd dev_lopers
-# .env из шаблона + случайный обязательный ключ QR; затем задайте пароли и секреты в .env
-grep -v '^QR_TOKEN_SECRET=' .env.example > .env && echo "QR_TOKEN_SECRET=$(openssl rand -hex 32)" >> .env
+# .env из шаблона, все заглушки change-me заменяются случайными значениями (с ними сервисы не стартуют)
+cp .env.example .env
+for k in $(grep -o '^[A-Z_]*=change-me.*' .env | cut -d= -f1); do sed -i.bak "s/^$k=.*/$k=$(openssl rand -hex 24)/" .env; done
 docker compose up -d --build --wait
 ```
 
 Сайт откроется на **http://localhost:3000**, API (gateway) — на `http://localhost:8080`. При первом запуске:
-- создаётся администратор из `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD`;
+- создаётся администратор из `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD`; при первом входе он обязан сменить
+  этот пароль (`POST /api/auth/change-password`), до этого остальные вызовы получают `403 PASSWORD_CHANGE_REQUIRED`;
 - в профиле `dev` загружаются демонстрационные мероприятия и места.
 
 Проверить работу всей системы можно сквозным сценарием (нужны `curl` и `jq`):
@@ -110,9 +113,11 @@ docker compose up -d --build --wait
 | Переменная | Назначение |
 |---|---|
 | `*_DB_PASSWORD` | Пароли пользователей PostgreSQL (по одному на сервис) |
-| `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET`, `SEAT_SERVICE_CLIENT_SECRET`, `TICKET_SERVICE_CLIENT_SECRET` | Учётные данные сервисов для межсервисных вызовов |
+| `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET`, `SEAT_SERVICE_CLIENT_SECRET`, `TICKET_SERVICE_CLIENT_SECRET` | Учётные данные сервисов для межсервисных вызовов (32+ символа, не `change-me`, иначе сервис не стартует) |
 | `QR_TOKEN_SECRET` | Ключ QR-токенов билетов (HMAC, 32+ символа); смена ключа делает все выданные QR недействительными |
-| `IDENTITY_ADMIN_EMAIL`, `IDENTITY_ADMIN_PASSWORD` | Первый администратор |
+| `IDENTITY_ADMIN_EMAIL`, `IDENTITY_ADMIN_PASSWORD` | Первый администратор (пароль: политика паролей, не частый, не `change-me`; сменить при первом входе) |
+| `SPRING_PROFILES_ACTIVE` | `dev` — демо-данные; `prod` — production-настройки и проверки (см. «Production») |
+| `CHIPTA_DOMAIN`, `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT` | Домен и порты HTTPS (только профиль compose `tls`) |
 | `WEB_HOST_PORT` | Порт веб-сайта (по умолчанию 3000) |
 | `GATEWAY_HOST_PORT` | Порт gateway на хосте (по умолчанию 8080, только `127.0.0.1`) |
 | `BOOKING_HOLD_DURATION` | Сколько неоплаченная бронь удерживает место (по умолчанию `PT10M`) |
@@ -125,6 +130,46 @@ docker compose up -d --build --wait
 ./scripts/generate-jwt-key.sh
 docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d
 ```
+
+## Production
+
+**Профиль `prod`** (`SPRING_PROFILES_ACTIVE=prod` в `.env`, применяется ко всем Java-сервисам):
+- сервис не стартует без постоянного ключа подписи (`JWT_PRIVATE_KEY_FILE`), вместе с профилем `dev`, с демо-данными
+  (`db/seed`) и с пустым или `change-me` паролем БД — в логе блок `APPLICATION FAILED TO START` с причиной;
+- Swagger UI и `/v3/api-docs` выключены;
+- логи — одна JSON-строка на событие (Elastic Common Schema) с `traceId`/`spanId`.
+
+Секреты проверяются в любом профиле: секрет сервиса и `QR_TOKEN_SECRET` — не короче 32 символов и не `change-me`,
+пароль администратора — по политике паролей (перед его созданием).
+
+**HTTPS (Caddy).** Профиль compose `tls` добавляет Caddy перед сайтом: сертификат Let's Encrypt для `CHIPTA_DOMAIN`
+выпускается автоматически, HTTP перенаправляется на HTTPS, ответы получают `Strict-Transport-Security`.
+DNS домена должен указывать на сервер, порты 80 и 443 — открыты.
+
+```bash
+# в .env: CHIPTA_DOMAIN=chipta.example.uz, SPRING_PROFILES_ACTIVE=prod
+./scripts/generate-jwt-key.sh
+docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml --profile tls up -d --build --wait
+```
+
+Без `--profile tls` всё работает как раньше: HTTP на порту 3000. Настройки Caddy — [infra/caddy/Caddyfile](infra/caddy/Caddyfile).
+
+**Ресурсы.** У каждого контейнера `mem_limit` и `cpus` (Java-сервисы: 512 МБ, heap — 75 %), логи Docker
+ротируются: 3 файла по 10 МБ. Gateway при старте ждёт только identity-service и Redis.
+
+**Наблюдаемость.**
+- Метрики Prometheus: `/actuator/prometheus` на порту `9091` каждого Java-сервиса. Порт не публикуется и не
+  проксируется gateway/nginx — метрики доступны только внутри сети compose, например
+  `docker compose exec api-gateway wget -qO- localhost:9091/actuator/prometheus`.
+  Свои счётчики для алертов: `payments_needs_attention_total`, `bookings_refund_needs_attention_total`,
+  `auth_login_failed_total{reason}`, `auth_login_locked_total`, `auth_refresh_token_reuse_total`.
+- Трассировка (Micrometer Tracing + OpenTelemetry): каждый запрос получает `traceId`, gateway и HTTP-клиенты сервисов
+  передают его дальше (`traceparent`), поэтому одна бронь видна в логах всех сервисов с одним `traceId`.
+  Спаны пока никуда не экспортируются (нет Jaeger/Tempo).
+- `X-Request-Id`: gateway принимает его от клиента (или создаёт) и возвращает в ответе, в том числе на свои ошибки.
+  Ответы 5xx сервисов содержат `traceId`.
+
+Чеклист перед запуском — [docs/security.md](docs/security.md#production-чеклист).
 
 ## API
 
@@ -161,6 +206,8 @@ docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d
 - **Пользователь.** Определяется только по проверенному токену; заголовки идентификации от клиента игнорируются.
 - **Межсервисные вызовы.** Авторизуются отдельными сервисными токенами (client credentials).
 - **Rate limiting.** Работает в Redis: по IP-адресу и по пользователю, с отдельным строгим лимитом на вход.
+  `X-Forwarded-For` принимается только от nginx сайта и Caddy.
+- **Первый администратор** обязан сменить пароль из `.env` при первом входе.
 
 Модель угроз, управление секретами и чеклист для production — в [docs/security.md](docs/security.md).
 
@@ -189,7 +236,7 @@ booking-service/     бронирования
 payment-service/     платежи
 ticket-service/      билеты
 common/              общий технический код сервисов (обработка ошибок, безопасность, HTTP-клиенты)
-infra/               инициализация PostgreSQL
+infra/               инициализация PostgreSQL, Caddyfile (HTTPS)
 scripts/             сквозной тест, генерация ключа подписи
 docs/                архитектура, API, безопасность, тестирование, ADR
 ```
@@ -199,7 +246,9 @@ docs/                архитектура, API, безопасность, те
 - Наружу отдаются только DTO.
 - Бизнес-ошибки имеют стабильные коды.
 
-CI (GitHub Actions) на каждый push и pull request выполняет сборку, все тесты и сквозной сценарий в Docker Compose.
+CI (GitHub Actions) на каждый push и pull request выполняет сборку, все тесты (с порогом покрытия JaCoCo:
+отчёт — `*/target/site/jacoco/index.html`), `npm audit` и сквозной сценарий в Docker Compose. Dependabot раз в неделю
+предлагает обновления Maven, npm, базовых образов и GitHub Actions.
 
 ## Статус проекта
 
@@ -218,7 +267,7 @@ CI (GitHub Actions) на каждый push и pull request выполняет с
 | Надёжность | Асинхронные события через RabbitMQ и Transactional Outbox |
 | Бизнес-функции | Каталог и поиск, возвраты, check-in, интеграция с платёжными провайдерами |
 | Веб-клиент | «мои брони и билеты», категории и фото мероприятий (после доработки API) |
-| Эксплуатация | Мониторинг, резервное копирование, нагрузочное тестирование |
+| Эксплуатация | Prometheus/Grafana и экспорт трасс, резервное копирование, нагрузочное тестирование |
 
 ## Документация
 

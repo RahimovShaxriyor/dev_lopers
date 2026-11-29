@@ -3,6 +3,9 @@ package uz.devlopers.gateway.filter;
 import java.net.InetSocketAddress;
 import java.time.Clock;
 import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.cloud.gateway.filter.ratelimit.RateLimiter;
 import org.springframework.cloud.gateway.filter.ratelimit.RedisRateLimiter;
@@ -25,7 +28,9 @@ import uz.devlopers.gateway.exception.ProblemResponses;
  */
 @Component
 @EnableConfigurationProperties(RateLimitProperties.class)
-public class RateLimits {
+public class RateLimits implements DisposableBean {
+
+    private static final Logger log = LoggerFactory.getLogger(RateLimits.class);
 
     static final String AUTH = "auth";
     static final String IP = "ip";
@@ -34,6 +39,8 @@ public class RateLimits {
     private final RedisRateLimiter rateLimiter;
     private final ProblemResponses problems;
     private final RemoteAddressResolver addressResolver;
+    private final RemoteAddressResolver tcpAddress = new RemoteAddressResolver() { };
+    private final TrustedProxies trustedProxies;
     private final LocalTokenBuckets authFallback;
 
     public RateLimits(RedisRateLimiter rateLimiter, RateLimitProperties properties, ProblemResponses problems) {
@@ -47,7 +54,12 @@ public class RateLimits {
         }
         this.addressResolver = properties.trustedProxies() > 0
                 ? XForwardedRemoteAddressResolver.maxTrustedIndex(properties.trustedProxies())
-                : new RemoteAddressResolver() { };
+                : tcpAddress;
+        this.trustedProxies = new TrustedProxies(properties.trustedProxyHosts());
+        if (properties.trustedProxies() > 0 && trustedProxies.isEmpty()) {
+            log.warn("gateway.rate-limit.trusted-proxy-hosts is empty: X-Forwarded-For is believed from every client. "
+                    + "Set it to the proxy host names unless only the proxy can reach the gateway port.");
+        }
         rateLimiter.getConfig().put(AUTH, toConfig(properties.auth()));
         rateLimiter.getConfig().put(IP, toConfig(properties.ip()));
         rateLimiter.getConfig().put(USER, toConfig(properties.user()));
@@ -93,14 +105,22 @@ public class RateLimits {
     /**
      * The client address: the TCP peer, or (behind our nginx, gateway.rate-limit.trusted-proxies=1) the address
      * that the proxy wrote into X-Forwarded-For. Without that, all visitors of the web site would share
-     * nginx's address and one rate limit.
+     * nginx's address and one rate limit. X-Forwarded-For counts only on requests that come from a trusted proxy
+     * (gateway.rate-limit.trusted-proxy-hosts); anyone else is known by the TCP address.
      */
     public String clientIp(ServerWebExchange exchange) {
-        InetSocketAddress address = addressResolver.resolve(exchange);
+        boolean fromTrustedProxy = trustedProxies.isEmpty()
+                || trustedProxies.isTrusted(exchange.getRequest().getRemoteAddress());
+        InetSocketAddress address = (fromTrustedProxy ? addressResolver : tcpAddress).resolve(exchange);
         if (address == null) {
             return "unknown";
         }
         return address.getAddress() != null ? address.getAddress().getHostAddress() : address.getHostString();
+    }
+
+    @Override
+    public void destroy() {
+        trustedProxies.close();
     }
 
     private static RedisRateLimiter.Config toConfig(RateLimitProperties.Limit limit) {

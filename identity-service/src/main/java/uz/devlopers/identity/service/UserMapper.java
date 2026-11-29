@@ -10,6 +10,6 @@ public class UserMapper {
 
     public UserResponse toResponse(User user) {
         return new UserResponse(user.getId(), user.getEmail(), EnumSet.copyOf(user.getRoles()), user.getStatus(),
-                user.getCreatedAt());
+                user.isMustChangePassword(), user.getCreatedAt());
     }
 }

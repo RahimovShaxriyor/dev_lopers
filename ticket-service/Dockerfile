@@ -2,7 +2,8 @@
 # Build context is the repository root:  docker build -f ticket-service/Dockerfile .
 
 # ---- build stage: compile only this module (and its parents) with the Maven Wrapper ----
-FROM eclipse-temurin:21-jdk AS build
+# Base images are pinned (Dependabot proposes updates: .github/dependabot.yml)
+FROM eclipse-temurin:21.0.13_9-jdk AS build
 WORKDIR /workspace
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
@@ -21,10 +22,13 @@ COPY ticket-service/src ticket-service/src
 RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q -pl ticket-service -am package -DskipTests
 
 # ---- runtime stage: small JRE image, non-root user ----
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:21.0.13_9-jre-alpine
 RUN addgroup -S app && adduser -S app -G app
 WORKDIR /app
 COPY --from=build /workspace/ticket-service/target/ticket-service-0.1.0-SNAPSHOT.jar app.jar
 USER app
 EXPOSE 8085
+# Readiness on the actuator port: MANAGEMENT_SERVER_PORT in docker compose, otherwise the service port
+HEALTHCHECK --interval=10s --timeout=5s --start-period=40s --retries=12 \
+    CMD wget -qO- "http://localhost:${MANAGEMENT_SERVER_PORT:-8085}/actuator/health/readiness" | grep -q UP || exit 1
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]

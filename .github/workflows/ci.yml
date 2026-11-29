@@ -26,9 +26,18 @@ jobs:
           java-version: '21'
           cache: maven
 
-      # Unit tests + integration tests against real PostgreSQL (Testcontainers uses the runner's Docker)
+      # Unit tests + integration tests against real PostgreSQL (Testcontainers uses the runner's Docker).
+      # JaCoCo: verify fails if a module's line coverage drops below jacoco.minimum.line.coverage (pom.xml).
       - name: Build and test
         run: ./mvnw -B verify
+
+      - name: Coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco
+          path: '*/target/site/jacoco/'
+          if-no-files-found: ignore
 
   frontend:
     name: Web site (lint, types, tests, build)
@@ -47,6 +56,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - run: npm ci
+      # Known vulnerabilities (high and critical) in the packages; production dependencies only, since dev tools
+      # never reach the browser. Not blocking: a new advisory must not stop unrelated work - Dependabot opens the fix.
+      - name: npm audit
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
@@ -60,29 +74,39 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # CI uses the example values; real passwords live only in a local .env.
-      # The QR secret placeholder is rejected on purpose, so CI generates a throwaway one.
+      # CI starts from the example file; the services refuse its "change-me" placeholders (secrets, admin password),
+      # so CI puts throwaway random values into every password and secret.
       - name: Prepare .env
         run: |
           cp .env.example .env
-          sed -i "s/^QR_TOKEN_SECRET=.*/QR_TOKEN_SECRET=$(openssl rand -hex 32)/" .env
+          for key in POSTGRES_PASSWORD EVENT_DB_PASSWORD SEAT_DB_PASSWORD BOOKING_DB_PASSWORD PAYMENT_DB_PASSWORD \
+                     TICKET_DB_PASSWORD IDENTITY_DB_PASSWORD BOOKING_SERVICE_CLIENT_SECRET PAYMENT_SERVICE_CLIENT_SECRET \
+                     SEAT_SERVICE_CLIENT_SECRET TICKET_SERVICE_CLIENT_SECRET QR_TOKEN_SECRET IDENTITY_ADMIN_PASSWORD; do
+            sed -i "s/^${key}=.*/${key}=$(openssl rand -hex 24)/" .env
+          done
+          ! grep -q change-me .env
 
       - name: Validate compose file
-        run: docker compose config -q
+        run: |
+          docker compose config -q
+          docker compose --profile tls config -q
 
       - name: Start all services
         run: docker compose up -d --build --wait --wait-timeout 300
 
-      - name: Health checks
+      # --wait above already waited for every healthcheck (actuator on the internal port 9091)
+      - name: Health checks and metrics
         run: |
           curl -fsS http://localhost:3000/healthz
-          for port in 8080 8081 8082 8083 8084 8085 8086; do
-            curl -fsS "http://localhost:${port}/actuator/health" | grep -q '"status":"UP"'
-            echo "port ${port}: UP"
-          done
+          docker compose ps
+          docker compose exec -T api-gateway wget -qO- http://localhost:9091/actuator/prometheus | grep -q '^jvm_memory_used_bytes'
+          # metrics are not reachable from outside
+          ! curl -s http://localhost:3000/actuator/prometheus | grep -q jvm_memory_used_bytes
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/actuator/prometheus)" = 404
 
       - name: End-to-end scenario (API)
-        run: BASE_URL=http://localhost:8080 ./scripts/e2e-smoke.sh
+        # throwaway system: the scripts may change the fresh administrator's password and back
+        run: E2E_ALLOW_ADMIN_RESET=1 BASE_URL=http://localhost:8080 ./scripts/e2e-smoke.sh
 
       - uses: actions/setup-node@v7
         with:
@@ -95,7 +119,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
-          node scripts/e2e.mjs http://localhost:3000
+          E2E_ALLOW_ADMIN_RESET=1 node scripts/e2e.mjs http://localhost:3000
 
       - name: Service logs
         if: failure()

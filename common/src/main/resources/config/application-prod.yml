@@ -1,0 +1,17 @@
+# Production settings shared by all services that use the common module (SPRING_PROFILES_ACTIVE=prod).
+# Spring Boot reads classpath:/config/application-prod.yml automatically; checks are in ProductionProfileGuard.
+# The gateway has its own application-prod.yml.
+
+# No OpenAPI description in production (the gateway's Swagger UI is off as well)
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+# One JSON object per line (Elastic Common Schema), with traceId/spanId: ready for a log collector.
+# The dev profile keeps the readable text lines.
+logging:
+  structured:
+    format:
+      console: ecs

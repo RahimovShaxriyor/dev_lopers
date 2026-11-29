@@ -85,8 +85,16 @@ sequenceDiagram
   - `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`;
   - файлы не встраиваются как `data:`, поэтому CSP не нужно ослаблять.
 - **Rate limit за nginx.** nginx записывает адрес посетителя в `X-Forwarded-For`, gateway доверяет ровно одному
-  прокси (`RATE_LIMIT_TRUSTED_PROXIES=1`). Порт gateway в compose открыт только на `127.0.0.1`: публичный вход
-  только через сайт, поэтому подделать адрес своим заголовком нельзя.
+  прокси (`RATE_LIMIT_TRUSTED_PROXIES=1`) и только если запрос пришёл с адреса этого прокси
+  (`RATE_LIMIT_TRUSTED_PROXY_HOSTS=web,caddy`: имена контейнеров, адреса перечитываются каждые 10 с). Запрос прямо
+  на порт gateway (даже с `127.0.0.1`) с поддельным `X-Forwarded-For` считается по своему TCP-адресу — обойти лимит
+  или подменить IP в audit-логе своим заголовком нельзя. С профилем `tls` Caddy отправляет `/api` прямо в gateway и
+  сам перезаписывает `X-Forwarded-For` адресом посетителя.
+- **Первый администратор.** Создаётся из `.env` с флагом `must_change_password`: в его access token есть claim
+  `pwd_change_required=true`, и пока пароль не сменён, gateway и каждый сервис пропускают только
+  `POST /api/auth/change-password`, `GET /api/users/me` и остальные `/api/auth/**` (иначе `403 PASSWORD_CHANGE_REQUIRED`).
+  Новый пароль должен отличаться от текущего (`PASSWORD_UNCHANGED`). Ответ входа содержит `mustChangePassword`.
+  Уже существующие пользователи (миграция V3) флаг не получают.
 - `REFRESH_COOKIE_SECURE=false` нужен только при доступе по HTTP не с `localhost`. В production должен быть
   HTTPS.
 
@@ -95,25 +103,37 @@ sequenceDiagram
 | Секрет | Где задаётся | Примечание |
 |---|---|---|
 | Пароли БД (`*_DB_PASSWORD`) | `.env` | у каждого сервиса свой пользователь БД |
-| `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET`, `SEAT_SERVICE_CLIENT_SECRET`, `TICKET_SERVICE_CLIENT_SECRET` | `.env` | длинные случайные строки (`openssl rand -hex 32`) |
+| `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET`, `SEAT_SERVICE_CLIENT_SECRET`, `TICKET_SERVICE_CLIENT_SECRET` | `.env` | длинные случайные строки (`openssl rand -hex 32`); короче 32 символов или с `change-me` — сервис не стартует |
 | `QR_TOKEN_SECRET` | `.env` | ключ HMAC для QR-токенов билетов, 32+ символа (`openssl rand -hex 32`); без него ticket-service не стартует; смена ключа аннулирует все выданные QR |
-| `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD` | `.env` | создаёт первого администратора; пароль после первого входа сменить через `POST /api/auth/change-password` |
+| `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD` | `.env` | создаёт первого администратора; перед созданием пароль проверяется (политика, не из списка частых, не `change-me`; иначе identity-service не стартует), после первого входа его обязательно сменить через `POST /api/auth/change-password` |
 | Ключ подписи JWT | `infra/secrets/jwt-private.pem` | `./scripts/generate-jwt-key.sh`, запуск: `docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d`; `infra/secrets/` и `*.pem` в `.gitignore` |
 
-`.env` никогда не коммитится. В `.env.example` — только заглушки `change-me`.
+`.env` никогда не коммитится. В `.env.example` — только заглушки `change-me`; сервисы с ними не стартуют
+(блок `APPLICATION FAILED TO START` с именем переменной). CI заменяет их случайными значениями.
 
 ## Production-чеклист
 
-- [ ] Задан постоянный ключ (`docker-compose.jwt-key.yml`), файл смонтирован только в identity-service.
+- [ ] `SPRING_PROFILES_ACTIVE=prod` (без `dev`): Swagger выключен, JSON-логи, проверки при старте.
+- [ ] Задан постоянный ключ (`docker-compose.jwt-key.yml`), файл смонтирован только в identity-service
+  (профиль `prod` без него не стартует).
 - [ ] Все `change-me` заменены, секреты сервисов — случайные строки длиной от 32 символов.
 - [ ] Порты сервисов (8081–8086), gateway и PostgreSQL не доступны из внешней сети, наружу — только сайт `web` (за HTTPS).
+- [ ] HTTPS: `docker compose --profile tls` с `CHIPTA_DOMAIN` (Caddy, Let's Encrypt, HSTS) или свой балансировщик с TLS;
+  порт 3000 тогда закрыт снаружи.
+- [ ] Первый вход администратора — сразу смена пароля из `.env`; пароль в `.env` после этого больше не действует.
+- [ ] Метрики `:9091/actuator/prometheus` собираются только изнутри сети; алерты на рост
+  `payments_needs_attention_total`, `bookings_refund_needs_attention_total`, `auth_login_locked_total`,
+  `auth_refresh_token_reuse_total` и на всплеск `auth_login_failed_total`.
+- [ ] Логи собираются (JSON, поля `trace.id`/`span.id`), Docker-логи ротируются (3 × 10 МБ на контейнер).
 - [ ] За балансировщиком: в nginx сайта включены `set_real_ip_from <сеть балансировщика>` и
   `real_ip_header X-Forwarded-For` (пример — в `frontend/nginx/default.conf.template`).
   `RATE_LIMIT_TRUSTED_PROXIES` остаётся `1`: nginx всегда перезаписывает заголовок, а gateway доверяет только ему.
 - [ ] За балансировщиком: лимит по IP настроен на `X-Forwarded-For` доверенного прокси.
 - [ ] Redis доступен gateway; мониторинг ошибок `Error calling rate limiter lua` (означает работу без общего лимита;
   `/api/auth/**` тогда ограничен только локально на каждом экземпляре).
-- [ ] Алерт на всплеск `login_failed` / `login_locked` и на `Refresh token reuse detected` в логах identity-service.
+- [ ] Алерт на всплеск `login_failed` / `login_locked` и на `Refresh token reuse detected` в логах identity-service
+  (или на метрики выше).
+- [ ] Dependabot включён, его pull request'ы разбираются; `npm audit` в CI без high/critical.
 
 ## Как проверено
 

@@ -4,12 +4,17 @@ server:
 spring:
   application:
     name: api-gateway
+  # traceId/spanId of the current request also in log lines written on Reactor threads
+  reactor:
+    context-propagation: auto
   cloud:
     gateway:
       server:
         webflux:
           httpclient:
             connect-timeout: 2000
+            # Default for every route (time until the service starts answering);
+            # payments and refunds have their own, longer timeout (routes below).
             response-timeout: 20s
           # Only /api/** (and the OpenAPI descriptions under /api-docs/*) is routed. Service-to-service endpoints (/internal/**) are NOT reachable from outside.
           routes:
@@ -62,10 +67,27 @@ spring:
               uri: ${SEAT_SERVICE_URL:http://localhost:8082}
               predicates:
                 - Path=/api/seats,/api/seats/**
+            # A refund runs ticket, payment (provider) and seat steps in the request: up to ~31 s (ADR 0011)
+            - id: booking-service-refund
+              uri: ${BOOKING_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/api/bookings/*/refund
+                - Method=POST
+              metadata:
+                response-timeout: 40000
             - id: booking-service
               uri: ${BOOKING_SERVICE_URL:http://localhost:8083}
               predicates:
                 - Path=/api/bookings,/api/bookings/**
+            # A payment waits for the provider and then for booking-service to confirm (payment-service waits up to
+            # 30 s for it, ADR 0010): 40 s, longer than the whole chain, so a slow success is not cut off as 504.
+            - id: payment-service-pay
+              uri: ${PAYMENT_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/api/payments
+                - Method=POST
+              metadata:
+                response-timeout: 40000
             - id: payment-service
               uri: ${PAYMENT_SERVICE_URL:http://localhost:8084}
               predicates:
@@ -101,6 +123,8 @@ gateway:
       burst-capacity: ${RATE_LIMIT_IP_BURST:100}
     # proxies in front of the gateway that set X-Forwarded-For (1 = the nginx of the web site)
     trusted-proxies: ${RATE_LIMIT_TRUSTED_PROXIES:0}
+    # only requests from these hosts may set X-Forwarded-For (compose: web,caddy); empty = any peer (see RateLimitProperties)
+    trusted-proxy-hosts: ${RATE_LIMIT_TRUSTED_PROXY_HOSTS:}
     # per logged-in user
     user:
       replenish-rate: ${RATE_LIMIT_USER_PER_SECOND:20}
@@ -131,11 +155,36 @@ springdoc:
         url: /api-docs/ticket
 
 management:
+  # docker compose moves actuator to its own port (MANAGEMENT_SERVER_PORT=9091), which is not published and not routed:
+  # /actuator/prometheus is then reachable only inside the compose network
+  server:
+    port: ${MANAGEMENT_SERVER_PORT:}
   endpoints:
     web:
       exposure:
-        include: health,info
+        # prometheus is added only where actuator has its own internal port (docker compose: MANAGEMENT_EXPOSE)
+        include: ${MANAGEMENT_EXPOSE:health,info}
   endpoint:
     health:
       probes:
         enabled: true
+  tracing:
+    sampling:
+      # every request gets a traceId in the logs (nothing is exported yet: no tracing backend in this setup)
+      probability: 1.0
+
+---
+# Production (SPRING_PROFILES_ACTIVE=prod): no Swagger UI, JSON log lines (Elastic Common Schema) with traceId
+spring:
+  config:
+    activate:
+      on-profile: prod
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+logging:
+  structured:
+    format:
+      console: ecs
