@@ -37,7 +37,7 @@ void main() {
   vec4 viewPosition = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewPosition;
   // pieces that reached the floor or the end of their life shrink away instead of vanishing at once
-  float fade = smoothstep(${FLOOR_Y.toFixed(1)}, ${(FLOOR_Y + 0.6).toFixed(1)}, p.y) * smoothstep(${LIFETIME.toFixed(1)}, ${(LIFETIME - 2).toFixed(1)}, t);
+  float fade = smoothstep(${FLOOR_Y.toFixed(1)}, ${(FLOOR_Y + 0.6).toFixed(1)}, p.y) * (1.0 - smoothstep(${(LIFETIME - 2).toFixed(1)}, ${LIFETIME.toFixed(1)}, t));
   gl_PointSize = uPixelRatio * 70.0 / -viewPosition.z * fade;
   vColour = uColours[int(aColour)];
   vShine = 0.35 + 0.65 * abs(sin(t * (5.0 + aSeed.z * 6.0) + aSeed.x * 20.0));   // paper turning in the light

@@ -86,7 +86,7 @@ void main() {
   vec4 viewPosition = modelViewMatrix * vec4(world, 1.0);
   vViewPosition = viewPosition.xyz;
   vNormalView = normalize(normalMatrix * n);
-  vStageNear = smoothstep(${NEAR_Z.toFixed(1)}, ${FAR_Z.toFixed(1)}, aPlace.y);
+  vStageNear = 1.0 - smoothstep(${FAR_Z.toFixed(1)}, ${NEAR_Z.toFixed(1)}, aPlace.y); // edges must rise (GLSL)
   vHeight = p.y / aPlace.z;
   gl_Position = projectionMatrix * viewPosition;
 }

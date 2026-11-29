@@ -32,7 +32,7 @@ void main() {
   smoke = smoothstep(0.25, 0.85, fbm(p * 1.7 + smoke * 1.3 - vec2(uTime * 0.02, 0.0)));
   float rig = exp(-pow((vUv.y - 0.78) * 2.6, 2.0)) * 0.8 + 0.25;
   float centre = exp(-pow((vUv.x - 0.5) * 2.4, 2.0)) * 0.7 + 0.3;
-  float edges = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x) * smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.85, vUv.y);
+  float edges = smoothstep(0.0, 0.18, vUv.x) * (1.0 - smoothstep(0.82, 1.0, vUv.x)) * smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.85, 1.0, vUv.y));
   vec3 colour = mix(uTint, uWarm, smoothstep(0.3, 0.9, vUv.x + smoke * 0.3));
   float alpha = smoke * rig * centre * edges * uStrength * (0.85 + 0.25 * uKick);
   gl_FragColor = vec4(colour * alpha, 1.0);

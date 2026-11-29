@@ -54,4 +54,23 @@ class LocalTokenBucketsTest {
         assertThat(buckets.tryAcquire("attacker")).isFalse(); // still empty: the flood did not reset it
         assertThat(buckets.tryAcquire("newcomer")).isFalse(); // new clients share the (used up) overflow bucket
     }
+
+    @Test
+    void idleBucketsAreSweptAtMostOncePerInterval() {
+        // 10 tokens per second, capacity 1: a used bucket is full again after 100 ms
+        LocalTokenBuckets buckets = new LocalTokenBuckets(new RateLimitProperties.Limit(10, 1), clock);
+        for (int i = 0; i < LocalTokenBuckets.MAX_KEYS; i++) {
+            buckets.tryAcquire("key-" + i);
+        }
+        buckets.tryAcquire("first-newcomer"); // sweeps now: every bucket is still empty, so it goes to the overflow bucket
+        assertThat(buckets.size()).isEqualTo(LocalTokenBuckets.MAX_KEYS + 1);
+
+        millis.addAndGet(200); // every bucket is full again (idle clients), but the next sweep is not due yet
+        buckets.tryAcquire("too-early");
+        assertThat(buckets.size()).isEqualTo(LocalTokenBuckets.MAX_KEYS + 1);
+
+        millis.addAndGet(LocalTokenBuckets.SWEEP_INTERVAL_MILLIS);
+        assertThat(buckets.tryAcquire("after-the-interval")).isTrue();
+        assertThat(buckets.size()).isEqualTo(1); // the sweep dropped the idle buckets, the newcomer has its own
+    }
 }

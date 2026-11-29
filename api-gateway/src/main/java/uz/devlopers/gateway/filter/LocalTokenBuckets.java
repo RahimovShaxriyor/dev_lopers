@@ -3,23 +3,28 @@ package uz.devlopers.gateway.filter;
 import java.time.Clock;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * In-memory token buckets, used for /api/auth/** only while Redis is down (see {@link RateLimits}). The limit is
  * per gateway instance, not shared, which is weaker than the Redis bucket but far better than no limit on the
  * password endpoints. The map is bounded: when it is full, buckets that are full again (idle clients) are dropped;
  * if that is not enough, new clients share one overflow bucket. Existing buckets are never reset, so flooding the
- * map with addresses does not give anybody a fresh burst.
+ * map with addresses does not give anybody a fresh burst. The sweep visits every bucket, so it runs at most once per
+ * {@link #SWEEP_INTERVAL_MILLIS} and on one thread: a flood of new addresses must not scan the map on every request
+ * (that would stall the event loop); between sweeps new clients use the overflow bucket.
  */
 class LocalTokenBuckets {
 
     static final int MAX_KEYS = 100_000;
     static final String OVERFLOW = "overflow";
+    static final long SWEEP_INTERVAL_MILLIS = 1_000;
 
     private final double replenishPerSecond;
     private final double capacity;
     private final Clock clock;
     private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
+    private final AtomicLong lastSweep = new AtomicLong(0);
 
     LocalTokenBuckets(RateLimitProperties.Limit limit, Clock clock) {
         this.replenishPerSecond = limit.replenishRate();
@@ -32,7 +37,10 @@ class LocalTokenBuckets {
         long now = clock.millis();
         String bucketKey = key;
         if (buckets.size() >= MAX_KEYS && !buckets.containsKey(key)) {
-            buckets.values().removeIf(bucket -> bucket.isFull(now));
+            long last = lastSweep.get();
+            if (now - last >= SWEEP_INTERVAL_MILLIS && lastSweep.compareAndSet(last, now)) {
+                buckets.values().removeIf(bucket -> bucket.isFull(now));
+            }
             if (buckets.size() >= MAX_KEYS) {
                 bucketKey = OVERFLOW;
             }

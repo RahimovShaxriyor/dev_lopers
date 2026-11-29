@@ -7,7 +7,7 @@ export interface SceneProps {
   animate: boolean;
   /** Quality tier (sceneQuality.ts). A change of tier mounts a new canvas. */
   tier: Exclude<SceneTier, 'poster'>;
-  /** The scene reports its frame rate once, after measuring its first drop (about 6 s after it starts moving); slow devices get a lower tier. */
+  /** The scene reports its frame rate once, after measuring a drop (the first one comes about 2 s after it starts moving); slow devices get a lower tier for the rest of the visit. */
   onFrameRate: (fps: number) => void;
   /** Reduced motion: the still frame is a chosen, well lit moment of the show, not the first frame. */
   still: boolean;
@@ -28,6 +28,12 @@ const RANK: Record<SceneTier, number> = { poster: 0, low: 1, high: 2 };
 const lower = (a: SceneTier, b: SceneTier): SceneTier => (RANK[a] <= RANK[b] ? a : b);
 
 /**
+ * The tier the frame-rate check allowed, kept for the whole visit: coming back to the home page mounts a new
+ * Scene3D, and a device that was too slow must not start in the full tier again.
+ */
+let measuredForVisit: SceneTier = 'high';
+
+/**
  * Shows a 3D scene in the quality the device can afford: full on desktop, a lighter tier on phones and weak
  * computers, the static artwork without WebGL or with data saver. A slow first measurement lowers the tier,
  * any WebGL error falls back to the artwork, and the scene stops moving while it is offscreen or the tab is hidden.
@@ -35,7 +41,7 @@ const lower = (a: SceneTier, b: SceneTier): SceneTier => (RANK[a] <= RANK[b] ? a
 export function Scene3D<P extends object = object>({ scene: Scene, sceneProps, fallback, paused = false }: Scene3DProps<P>) {
   const compact = useIsCompact();
   const reducedMotion = usePrefersReducedMotion();
-  const [measuredTier, setMeasuredTier] = useState<SceneTier>('high');
+  const [measuredTier, setMeasuredTier] = useState<SceneTier>(() => measuredForVisit);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const onScreen = useOnScreen(container);
   const tier = lower(
@@ -46,7 +52,10 @@ export function Scene3D<P extends object = object>({ scene: Scene, sceneProps, f
   if (tier === 'poster') {
     return <>{fallback}</>;
   }
-  const onFrameRate = (fps: number) => setMeasuredTier((current) => lower(current, tierAfterMeasure(tier, fps)));
+  const onFrameRate = (fps: number) => {
+    measuredForVisit = lower(measuredForVisit, tierAfterMeasure(tier, fps));
+    setMeasuredTier(measuredForVisit);
+  };
   return (
     <div ref={setContainer} style={{ width: '100%', height: '100%' }}>
       <SceneErrorBoundary fallback={fallback}>
