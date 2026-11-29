@@ -5,9 +5,12 @@ spring:
   application:
     name: booking-service
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5433/booking_db}
+    url: ${DB_URL:jdbc:postgresql://localhost:5443/booking_db}
     username: ${DB_USERNAME:booking_user}
     password: ${DB_PASSWORD:}
+    hikari:
+      # own database down: fail in 5 s with 503 DATABASE_UNAVAILABLE, before the gateway gives up (default 30 s)
+      connection-timeout: 5000
   jpa:
     open-in-view: false
     hibernate:

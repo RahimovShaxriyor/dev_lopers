@@ -90,6 +90,7 @@ jobs:
         run: |
           docker compose config -q
           docker compose --profile tls config -q
+          docker compose --profile legacy config -q
 
       - name: Start all services
         run: docker compose up -d --build --wait --wait-timeout 300
@@ -120,6 +121,13 @@ jobs:
         run: |
           npm ci
           E2E_ALLOW_ADMIN_RESET=1 node scripts/e2e.mjs http://localhost:3000
+
+      # one database server per service: dump one database and restore it (the service is stopped and started again)
+      - name: Backup and restore of a database
+        run: |
+          ./scripts/backup-db.sh event
+          ./scripts/restore-db.sh event "$(ls -1 backups/event/*.dump | tail -1)" --yes
+          curl -fsS 'http://localhost:8080/api/events?upcoming=true' > /dev/null
 
       - name: Service logs
         if: failure()

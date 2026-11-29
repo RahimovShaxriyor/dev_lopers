@@ -35,8 +35,14 @@ flowchart LR
   этот путь нужен (allow-list, ADR 0010): например, `/internal/bookings/**` вызывает только payment-service.
 - Каждый запрос `/api/**` (кроме входа и чтения мероприятий/мест) несёт JWT. Его проверяют и gateway, и сервис
   (подпись RS256 по JWKS identity-service, `exp`, `iss`, `aud`). Подробнее: [security.md](security.md).
-- Один контейнер PostgreSQL, но 6 отдельных баз и 6 отдельных пользователей. `CONNECT` к базе отозван у `PUBLIC`,
-  поэтому сервис физически не может прочитать чужую базу (проверено: `event_user` → `seat_db` = `permission denied`).
+- У каждого сервиса свой сервер PostgreSQL (`postgres-event`, `postgres-seat`, `postgres-booking`, `postgres-payment`,
+  `postgres-ticket`, `postgres-identity`): свой volume, `mem_limit`, healthcheck. На сервере — одна база `<svc>_db`,
+  владелец — роль `<svc>_user` без прав суперпользователя (её создаёт `infra/postgres/service-init/01-create-app-db.sh`),
+  `CONNECT` отозван у `PUBLIC`. Сервис не знает адреса и пароля чужой базы; падение или рестарт одной базы
+  останавливает только её сервис: остальные работают, вызовы этого сервиса получают `503` (`DATABASE_UNAVAILABLE`,
+  если упала только база, — через 5 с, `connection-timeout` Hikari). Порты баз наружу не публикуются.
+- Бэкап — `scripts/backup-db.sh [сервис|all]` (pg_dump по базе, хранятся последние 7), восстановление одной базы —
+  `scripts/restore-db.sh <сервис> <файл>`. Переход со старого общего сервера — `scripts/migrate-to-db-per-service.sh`.
 - Без Kafka/Eureka/Kubernetes на первом этапе (адреса сервисов — переменные окружения).
 
 ## Ключевые решения

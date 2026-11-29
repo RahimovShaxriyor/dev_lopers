@@ -8,11 +8,13 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.method.ParameterErrors;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -125,6 +127,18 @@ public class GlobalExceptionHandler {
                                                               HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, "CONCURRENT_MODIFICATION",
                 "The resource was modified by another request, please retry", request, null);
+    }
+
+    /**
+     * The service's own database is down or unreachable (every service has its own PostgreSQL server): 503, so the
+     * client knows a retry may help, with a fixed text (the driver message names the database host).
+     */
+    @ExceptionHandler({CannotCreateTransactionException.class, DataAccessResourceFailureException.class})
+    public ResponseEntity<ProblemDetail> handleDatabaseUnavailable(Exception ex, HttpServletRequest request) {
+        // with the cause chain: "password authentication failed" and "connection refused" look the same to the client
+        log.warn("{} {} -> 503 DATABASE_UNAVAILABLE", request.getMethod(), request.getRequestURI(), ex);
+        return build(HttpStatus.SERVICE_UNAVAILABLE, "DATABASE_UNAVAILABLE",
+                "The service is temporarily unavailable, please retry", request, null);
     }
 
     @ExceptionHandler(Exception.class)

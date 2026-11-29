@@ -15,7 +15,7 @@ Chipta — бэкенд системы продажи билетов на мер
 - **Одно место — один покупатель.** Конкурирующие брони разрешаются атомарными операциями на уровне базы данных.
 - **Идемпотентные платежи.** Повтор запроса не приводит к повторному списанию.
 - **Аутентификация на JWT (RS256).** Токены проверяют и gateway, и каждый сервис. Ролевая модель USER / ORGANIZER / ADMIN.
-- **Изоляция данных.** У каждого сервиса своя база данных и своя учётная запись PostgreSQL.
+- **Изоляция данных.** У каждого сервиса свой сервер PostgreSQL, своя база и своя учётная запись (не суперпользователь).
 - **Веб-сайт.** React + TypeScript с 3D-сценой, uz / ru / en. Работает с API через тот же домен, refresh-токен
   хранится в HttpOnly cookie.
 
@@ -49,6 +49,12 @@ flowchart LR
     payment -. internal .-> booking
     seat -. internal .-> event
     ticket -. internal .-> event
+    identity --- iddb[(postgres-identity)]
+    event --- evdb[(postgres-event)]
+    seat --- stdb[(postgres-seat)]
+    booking --- bkdb[(postgres-booking)]
+    payment --- pmdb[(postgres-payment)]
+    ticket --- tkdb[(postgres-ticket)]
 ```
 
 | Сервис | Порт | Назначение |
@@ -61,6 +67,7 @@ flowchart LR
 | `booking-service` | 8083 | Бронирования; оркестрирует цепочку оплата → продажа места → выпуск билета |
 | `payment-service` | 8084 | Платежи, идемпотентность, возвраты (сейчас — mock-провайдер) |
 | `ticket-service` | 8085 | Электронные билеты и проверка QR-токена |
+| `postgres-<сервис>` | — | Отдельный PostgreSQL 17 у каждого из 6 сервисов (`<сервис>_db`, владелец `<сервис>_user`); порты не публикуются |
 
 Сервисы обмениваются данными синхронно по HTTP. Служебные эндпоинты `/internal/**`:
 - требуют сервисный токен с ролью `SERVICE`;
@@ -112,7 +119,8 @@ docker compose up -d --build --wait
 
 | Переменная | Назначение |
 |---|---|
-| `*_DB_PASSWORD` | Пароли пользователей PostgreSQL (по одному на сервис) |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` | Суперпользователь серверов PostgreSQL (init-скрипт, бэкапы; сервисы его не используют) |
+| `*_DB_PASSWORD` | Пароли пользователей PostgreSQL (по одному на сервис, у каждого сервиса свой сервер) |
 | `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET`, `SEAT_SERVICE_CLIENT_SECRET`, `TICKET_SERVICE_CLIENT_SECRET` | Учётные данные сервисов для межсервисных вызовов (32+ символа, не `change-me`, иначе сервис не стартует) |
 | `QR_TOKEN_SECRET` | Ключ QR-токенов билетов (HMAC, 32+ символа); смена ключа делает все выданные QR недействительными |
 | `IDENTITY_ADMIN_EMAIL`, `IDENTITY_ADMIN_PASSWORD` | Первый администратор (пароль: политика паролей, не частый, не `change-me`; сменить при первом входе) |
@@ -130,6 +138,24 @@ docker compose up -d --build --wait
 ./scripts/generate-jwt-key.sh
 docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d
 ```
+
+**Базы данных.** У каждого сервиса свой сервер PostgreSQL (`postgres-event` … `postgres-identity`), порты наружу не
+открыты; консоль: `docker compose exec postgres-event psql -U event_user event_db`. Порты `127.0.0.1:5441–5446`
+(event, seat, booking, payment, ticket, identity) — по желанию: `docker compose -f docker-compose.yml -f docker-compose.db-ports.yml up -d`.
+
+```bash
+./scripts/backup-db.sh                  # все 6 баз -> backups/<сервис>/<сервис>_db-<UTC>.dump, хранятся 7 последних (KEEP=N)
+./scripts/backup-db.sh payment          # одна база
+./scripts/restore-db.sh payment backups/payment/payment_db-<UTC>.dump   # сначала во временную базу, затем подмена (сервис стоит секунды)
+```
+
+Переход со старой схемы (один сервер `postgres` на все базы, до ветки `feat/db-per-service`):
+`./scripts/migrate-to-db-per-service.sh` — останавливает сервисы, переносит каждую базу (pg_dump/pg_restore, владелец
+`<сервис>_user`), сравнивает число строк в каждой таблице, затем `docker compose up -d --build --wait`. Старый volume
+не удаляется (сервис `postgres` остаётся в профиле compose `legacy`); команды удаления скрипт печатает в конце.
+Пока в старом volume есть данные, а миграция не завершена (скрипт после сверки строк ставит метку
+`.migrated-from-legacy` в каждый новый volume), `docker compose up` не запустит систему: одноразовая проверка
+`db-upgrade-check` завершается ошибкой с подсказкой (иначе сервисы молча стартовали бы на пустых базах).
 
 ## Production
 
@@ -237,7 +263,7 @@ payment-service/     платежи
 ticket-service/      билеты
 common/              общий технический код сервисов (обработка ошибок, безопасность, HTTP-клиенты)
 infra/               инициализация PostgreSQL, Caddyfile (HTTPS)
-scripts/             сквозной тест, генерация ключа подписи
+scripts/             сквозной тест, генерация ключа подписи, бэкап/восстановление и миграция баз
 docs/                архитектура, API, безопасность, тестирование, ADR
 ```
 

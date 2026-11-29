@@ -1,0 +1,19 @@
+# Optional: the database servers on ports of this machine (127.0.0.1 only), for psql/IDE tools or for running one
+# service outside Docker (its application.yml defaults point to these ports). By default no database port is published.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.db-ports.yml up -d
+#
+# event 5441, seat 5442, booking 5443, payment 5444, ticket 5445, identity 5446
+services:
+  postgres-event:
+    ports: ["127.0.0.1:5441:5432"]
+  postgres-seat:
+    ports: ["127.0.0.1:5442:5432"]
+  postgres-booking:
+    ports: ["127.0.0.1:5443:5432"]
+  postgres-payment:
+    ports: ["127.0.0.1:5444:5432"]
+  postgres-ticket:
+    ports: ["127.0.0.1:5445:5432"]
+  postgres-identity:
+    ports: ["127.0.0.1:5446:5432"]

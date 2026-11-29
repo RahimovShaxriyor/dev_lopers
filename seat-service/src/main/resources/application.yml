@@ -5,9 +5,12 @@ spring:
   application:
     name: seat-service
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5433/seat_db}
+    url: ${DB_URL:jdbc:postgresql://localhost:5442/seat_db}
     username: ${DB_USERNAME:seat_user}
     password: ${DB_PASSWORD:}
+    hikari:
+      # own database down: fail in 5 s with 503 DATABASE_UNAVAILABLE, before the gateway gives up (default 30 s)
+      connection-timeout: 5000
   jpa:
     open-in-view: false
     hibernate:

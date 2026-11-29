@@ -28,3 +28,6 @@ infra/secrets/
 
 # Local HTTP client secrets
 http-client.private.env.json
+
+# Database dumps (scripts/backup-db.sh, scripts/migrate-to-db-per-service.sh)
+backups/

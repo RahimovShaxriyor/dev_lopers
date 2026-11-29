@@ -10,8 +10,9 @@
 # Users log in through identity-service (/api/auth/**); every other /api/** call needs the access token.
 # Services call each other's /internal/** endpoints with their own service tokens.
 #
-# Only the web site is reachable from the network. The gateway, the service ports and PostgreSQL are bound
-# to 127.0.0.1 for debugging on this machine only (the services also serve /internal/** endpoints).
+# Only the web site is reachable from the network. The gateway and the service ports are bound to 127.0.0.1
+# for debugging on this machine only (the services also serve /internal/** endpoints); the PostgreSQL servers
+# publish no ports.
 # Actuator (health, /actuator/prometheus) of every Java service listens on port 9091, which is not published:
 # metrics are scraped inside the compose network only.
 #
@@ -46,10 +47,156 @@ x-java-env: &java-env
   # dev = demo events and seats; prod = production checks and settings (README "Production")
   SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-}
 
+# One PostgreSQL server per microservice (postgres-event, postgres-seat, ...): own volume, own memory limit, a
+# failure or restart of one database stops only its service. The superuser (POSTGRES_USER) is used only by the init
+# script, backups and the migration; the service connects as its own role APP_DB_USER, owner of APP_DB_NAME.
+# No ports are published: for psql use  docker compose exec postgres-event psql -U event_user event_db
+# (or docker-compose.db-ports.yml: 127.0.0.1:5441-5446)
+x-postgres-env: &postgres-env
+  POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+  POSTGRES_DB: postgres
+
+x-postgres: &postgres
+  image: postgres:17.12-alpine
+  restart: unless-stopped
+  logging: *logging
+  mem_limit: 256m
+  cpus: 0.5
+  # healthy only after the init script: TCP (the temporary init server listens on the socket only) and the
+  # service database must exist
+  healthcheck:
+    test: ["CMD-SHELL", "psql -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$APP_DB_NAME\" -tAc 'SELECT 1' | grep -q 1"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+    start_period: 10s
+
 services:
+  # Upgrade guard: an install from before "one server per service" still has all its data in the old volume
+  # postgres-data. Starting the new servers on empty volumes would silently give a system without its data, so this
+  # one-shot check fails (and nothing else starts) until scripts/migrate-to-db-per-service.sh has copied and checked
+  # every database (it then writes a marker into each new volume) or the old volume is removed.
+  # New installs: the old volume is empty, the check passes.
+  db-upgrade-check:
+    image: postgres:17.12-alpine
+    restart: "no"
+    logging: *logging
+    mem_limit: 32m
+    cpus: 0.25
+    user: "0"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        [ -f /legacy/PG_VERSION ] || exit 0
+        for db in event seat booking payment ticket identity; do
+          # written by the migration script after the row counts of every database matched
+          if [ ! -f "/new/$$db/.migrated-from-legacy" ]; then
+            echo "The old PostgreSQL volume (postgres-data) has data that is not migrated to postgres-$$db yet."
+            echo "Run ./scripts/migrate-to-db-per-service.sh first (README, Databases), or remove the old volume."
+            exit 1
+          fi
+        done
+    volumes:
+      - postgres-data:/legacy:ro
+      - postgres-event-data:/new/event:ro
+      - postgres-seat-data:/new/seat:ro
+      - postgres-booking-data:/new/booking:ro
+      - postgres-payment-data:/new/payment:ro
+      - postgres-ticket-data:/new/ticket:ro
+      - postgres-identity-data:/new/identity:ro
+
+  postgres-event:
+    <<: *postgres
+    environment:
+      <<: *postgres-env
+      APP_DB_NAME: event_db
+      APP_DB_USER: event_user
+      APP_DB_PASSWORD: ${EVENT_DB_PASSWORD:?set EVENT_DB_PASSWORD in .env}
+    volumes:
+      - postgres-event-data:/var/lib/postgresql/data
+      - ./infra/postgres/service-init:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      db-upgrade-check:
+        condition: service_completed_successfully
+
+  postgres-seat:
+    <<: *postgres
+    environment:
+      <<: *postgres-env
+      APP_DB_NAME: seat_db
+      APP_DB_USER: seat_user
+      APP_DB_PASSWORD: ${SEAT_DB_PASSWORD:?set SEAT_DB_PASSWORD in .env}
+    volumes:
+      - postgres-seat-data:/var/lib/postgresql/data
+      - ./infra/postgres/service-init:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      db-upgrade-check:
+        condition: service_completed_successfully
+
+  postgres-booking:
+    <<: *postgres
+    environment:
+      <<: *postgres-env
+      APP_DB_NAME: booking_db
+      APP_DB_USER: booking_user
+      APP_DB_PASSWORD: ${BOOKING_DB_PASSWORD:?set BOOKING_DB_PASSWORD in .env}
+    volumes:
+      - postgres-booking-data:/var/lib/postgresql/data
+      - ./infra/postgres/service-init:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      db-upgrade-check:
+        condition: service_completed_successfully
+
+  postgres-payment:
+    <<: *postgres
+    environment:
+      <<: *postgres-env
+      APP_DB_NAME: payment_db
+      APP_DB_USER: payment_user
+      APP_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?set PAYMENT_DB_PASSWORD in .env}
+    volumes:
+      - postgres-payment-data:/var/lib/postgresql/data
+      - ./infra/postgres/service-init:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      db-upgrade-check:
+        condition: service_completed_successfully
+
+  postgres-ticket:
+    <<: *postgres
+    environment:
+      <<: *postgres-env
+      APP_DB_NAME: ticket_db
+      APP_DB_USER: ticket_user
+      APP_DB_PASSWORD: ${TICKET_DB_PASSWORD:?set TICKET_DB_PASSWORD in .env}
+    volumes:
+      - postgres-ticket-data:/var/lib/postgresql/data
+      - ./infra/postgres/service-init:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      db-upgrade-check:
+        condition: service_completed_successfully
+
+  postgres-identity:
+    <<: *postgres
+    environment:
+      <<: *postgres-env
+      APP_DB_NAME: identity_db
+      APP_DB_USER: identity_user
+      APP_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?set IDENTITY_DB_PASSWORD in .env}
+    volumes:
+      - postgres-identity-data:/var/lib/postgresql/data
+      - ./infra/postgres/service-init:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      db-upgrade-check:
+        condition: service_completed_successfully
+
+  # The old single server with all six databases (before every service got its own server). Only for
+  # scripts/migrate-to-db-per-service.sh: it starts with  --profile legacy  and keeps the old volume postgres-data.
+  # Remove it (and the volume) once the migration is verified - the script prints the commands.
   postgres:
     image: postgres:17.12-alpine
-    restart: unless-stopped
+    profiles: ["legacy"]
+    restart: "no"
     logging: *logging
     mem_limit: 512m
     cpus: 1.0
@@ -57,19 +204,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: postgres
-      EVENT_DB_PASSWORD: ${EVENT_DB_PASSWORD:?set EVENT_DB_PASSWORD in .env}
-      SEAT_DB_PASSWORD: ${SEAT_DB_PASSWORD:?set SEAT_DB_PASSWORD in .env}
-      BOOKING_DB_PASSWORD: ${BOOKING_DB_PASSWORD:?set BOOKING_DB_PASSWORD in .env}
-      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?set PAYMENT_DB_PASSWORD in .env}
-      TICKET_DB_PASSWORD: ${TICKET_DB_PASSWORD:?set TICKET_DB_PASSWORD in .env}
-      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?set IDENTITY_DB_PASSWORD in .env}
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
-    ports:
-      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d postgres"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -98,7 +236,7 @@ services:
     cpus: 1.0
     environment:
       <<: [*jwt-env, *java-env]
-      DB_URL: jdbc:postgresql://postgres:5432/identity_db
+      DB_URL: jdbc:postgresql://postgres-identity:5432/identity_db
       DB_USERNAME: identity_user
       DB_PASSWORD: ${IDENTITY_DB_PASSWORD}
       # Empty = temporary signing key (dev only): tokens become invalid after a restart
@@ -110,7 +248,7 @@ services:
       SEAT_SERVICE_CLIENT_SECRET: ${SEAT_SERVICE_CLIENT_SECRET:?set SEAT_SERVICE_CLIENT_SECRET in .env}
       TICKET_SERVICE_CLIENT_SECRET: ${TICKET_SERVICE_CLIENT_SECRET:?set TICKET_SERVICE_CLIENT_SECRET in .env}
     depends_on:
-      postgres:
+      postgres-identity:
         condition: service_healthy
     ports:
       - "127.0.0.1:8086:8086"
@@ -128,11 +266,11 @@ services:
     cpus: 1.0
     environment:
       <<: [*jwt-env, *java-env]
-      DB_URL: jdbc:postgresql://postgres:5432/event_db
+      DB_URL: jdbc:postgresql://postgres-event:5432/event_db
       DB_USERNAME: event_user
       DB_PASSWORD: ${EVENT_DB_PASSWORD}
     depends_on:
-      postgres:
+      postgres-event:
         condition: service_healthy
     ports:
       - "127.0.0.1:8081:8081"
@@ -150,14 +288,14 @@ services:
     cpus: 1.0
     environment:
       <<: [*jwt-env, *java-env]
-      DB_URL: jdbc:postgresql://postgres:5432/seat_db
+      DB_URL: jdbc:postgresql://postgres-seat:5432/seat_db
       DB_USERNAME: seat_user
       DB_PASSWORD: ${SEAT_DB_PASSWORD}
       EVENT_SERVICE_URL: http://event-service:8081
       IDENTITY_SERVICE_URL: http://identity-service:8086
       SERVICE_CLIENT_SECRET: ${SEAT_SERVICE_CLIENT_SECRET}
     depends_on:
-      postgres:
+      postgres-seat:
         condition: service_healthy
       event-service:
         condition: service_healthy
@@ -179,7 +317,7 @@ services:
     cpus: 1.0
     environment:
       <<: [*jwt-env, *java-env]
-      DB_URL: jdbc:postgresql://postgres:5432/ticket_db
+      DB_URL: jdbc:postgresql://postgres-ticket:5432/ticket_db
       DB_USERNAME: ticket_user
       DB_PASSWORD: ${TICKET_DB_PASSWORD}
       QR_TOKEN_SECRET: ${QR_TOKEN_SECRET:?set QR_TOKEN_SECRET in .env}
@@ -187,7 +325,7 @@ services:
       IDENTITY_SERVICE_URL: http://identity-service:8086
       SERVICE_CLIENT_SECRET: ${TICKET_SERVICE_CLIENT_SECRET}
     depends_on:
-      postgres:
+      postgres-ticket:
         condition: service_healthy
       event-service:
         condition: service_healthy
@@ -209,7 +347,7 @@ services:
     cpus: 1.0
     environment:
       <<: [*jwt-env, *java-env]
-      DB_URL: jdbc:postgresql://postgres:5432/booking_db
+      DB_URL: jdbc:postgresql://postgres-booking:5432/booking_db
       DB_USERNAME: booking_user
       DB_PASSWORD: ${BOOKING_DB_PASSWORD}
       SEAT_SERVICE_URL: http://seat-service:8082
@@ -222,7 +360,7 @@ services:
       IDENTITY_SERVICE_URL: http://identity-service:8086
       SERVICE_CLIENT_SECRET: ${BOOKING_SERVICE_CLIENT_SECRET}
     depends_on:
-      postgres:
+      postgres-booking:
         condition: service_healthy
       seat-service:
         condition: service_healthy
@@ -246,14 +384,14 @@ services:
     cpus: 1.0
     environment:
       <<: [*jwt-env, *java-env]
-      DB_URL: jdbc:postgresql://postgres:5432/payment_db
+      DB_URL: jdbc:postgresql://postgres-payment:5432/payment_db
       DB_USERNAME: payment_user
       DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
       BOOKING_SERVICE_URL: http://booking-service:8083
       IDENTITY_SERVICE_URL: http://identity-service:8086
       SERVICE_CLIENT_SECRET: ${PAYMENT_SERVICE_CLIENT_SECRET}
     depends_on:
-      postgres:
+      postgres-payment:
         condition: service_healthy
       identity-service:
         condition: service_healthy
@@ -353,6 +491,13 @@ services:
       - caddy-config:/config
 
 volumes:
+  postgres-event-data:
+  postgres-seat-data:
+  postgres-booking-data:
+  postgres-payment-data:
+  postgres-ticket-data:
+  postgres-identity-data:
+  # old single server (profile legacy), kept until the migration is verified; also read by db-upgrade-check
   postgres-data:
   caddy-data:
   caddy-config:
