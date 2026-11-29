@@ -31,6 +31,7 @@ export const ru = {
   'hero.scroll': 'Листайте вниз',
   'hero.next': 'Следующее событие',
   'hero.prev': 'Предыдущее событие',
+  'hero.pause': 'Остановить анимацию',
   'event.from': 'от {price}',
   'event.buy': 'Выбрать места',
   'event.details': 'Подробнее',

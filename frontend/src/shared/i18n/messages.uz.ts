@@ -32,6 +32,7 @@ export const uz: Record<MessageKey, string> = {
   'hero.scroll': 'Pastga aylantiring',
   'hero.next': 'Keyingi tadbir',
   'hero.prev': 'Oldingi tadbir',
+  'hero.pause': 'Animatsiyani toʻxtatish',
   'event.from': '{price} dan',
   'event.buy': 'Joy tanlash',
   'event.details': 'Batafsil',

@@ -186,7 +186,7 @@
   z-index: -3;
 }
 
-/* behind the 3D stage the poster is only a coloured atmosphere */
+/* a coloured atmosphere while the 3D stage loads and in the static version (the 3D canvas is opaque) */
 .heroPosterDim {
   width: 100%;
   height: 100%;
@@ -212,6 +212,10 @@
   opacity: 0.35;
   mix-blend-mode: screen;
   animation: sweep 7s ease-in-out infinite alternate;
+}
+
+.staticBeams[data-paused='true'] .staticBeam {
+  animation-play-state: paused;
 }
 
 .staticBeam:nth-child(2n) {

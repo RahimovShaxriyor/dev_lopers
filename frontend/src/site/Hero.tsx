@@ -2,7 +2,7 @@ import { lazy, useState, type ReactNode } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { Link } from 'react-router';
 import type { EventDto } from '../api/types';
-import { hasWebGL } from '../shared/hooks/useDevice';
+import { hasWebGL, usePrefersReducedMotion } from '../shared/hooks/useDevice';
 import { useEventFacts } from '../shared/hooks/useEventFacts';
 import { useI18n } from '../shared/i18n/context';
 import { Poster } from '../shared/ui/Poster';
@@ -16,13 +16,15 @@ const StageScene = lazy(() => import('./StageScene'));
 const FEATURED = 8;
 
 /**
- * Full-screen hero with the 3D stage. Arrows switch the featured event: poster, light colours and texts
- * change together, so each event has its own mood.
+ * Full-screen hero with the 3D stage. Arrows switch the featured event: light colours, LED wall and texts
+ * change together, so each event has its own mood. The animation can be paused (WCAG 2.2.2).
  */
 export function Hero({ events }: { events: readonly EventDto[] }) {
   const { t } = useI18n();
   const featured = events.slice(0, FEATURED);
   const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const reducedMotion = usePrefersReducedMotion();
   const event = featured[index % Math.max(featured.length, 1)];
   if (!event) {
     return <EmptyHero />;
@@ -30,7 +32,7 @@ export function Hero({ events }: { events: readonly EventDto[] }) {
   const go = (step: number) => setIndex((current) => (current + step + featured.length) % featured.length);
 
   return (
-    <HeroFrame event={event}>
+    <HeroFrame event={event} paused={paused}>
       <p className={styles.kicker}>
         {t('hero.kicker')} · {index + 1}/{featured.length}
       </p>
@@ -52,6 +54,17 @@ export function Hero({ events }: { events: readonly EventDto[] }) {
             </button>
           </>
         )}
+        {!reducedMotion && (
+          <button
+            type="button"
+            className={styles.roundButton}
+            onClick={() => setPaused((current) => !current)}
+            aria-pressed={paused}
+            aria-label={t('hero.pause')}
+          >
+            <span aria-hidden="true">{paused ? '▶' : '❚❚'}</span>
+          </button>
+        )}
         <a href="#events" className={styles.scrollHint}>
           {t('hero.scroll')} ↓
         </a>
@@ -60,7 +73,7 @@ export function Hero({ events }: { events: readonly EventDto[] }) {
   );
 }
 
-function HeroFrame({ event, children }: { event: EventDto; children: ReactNode }) {
+function HeroFrame({ event, paused, children }: { event: EventDto; paused: boolean; children: ReactNode }) {
   const { palette } = useEventFacts(event);
   return (
     <section
@@ -82,7 +95,7 @@ function HeroFrame({ event, children }: { event: EventDto; children: ReactNode }
         </m.div>
       </AnimatePresence>
       <div className={styles.heroScene}>
-        <Scene3D scene={StageScene} sceneProps={{ palette }} fallback={<StaticBeams />} />
+        <Scene3D scene={StageScene} sceneProps={{ palette }} paused={paused} fallback={<StaticBeams paused={paused} />} />
       </div>
       <div className={styles.heroShade} aria-hidden="true" />
       <div className={styles.heroContent}>{children}</div>
@@ -109,11 +122,11 @@ function EmptyHero() {
   );
 }
 
-/** Without WebGL (and on phones): light beams drawn with CSS gradients. */
-function StaticBeams() {
+/** Without WebGL, with data saver, on too slow devices and while three.js loads: light beams drawn with CSS gradients. */
+function StaticBeams({ paused = false }: { paused?: boolean }) {
   const { t } = useI18n();
   return (
-    <div className={styles.staticBeams} aria-hidden={hasWebGL()}>
+    <div className={styles.staticBeams} data-paused={paused} aria-hidden={hasWebGL()}>
       {[-28, -12, 4, 20, 34].map((angle) => (
         <span key={angle} className={styles.staticBeam} style={{ ['--angle' as string]: `${angle}deg` }} />
       ))}

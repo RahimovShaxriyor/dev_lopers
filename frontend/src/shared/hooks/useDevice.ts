@@ -27,7 +27,7 @@ export function usePrefersReducedMotion(): boolean {
   return useMediaQuery('(prefers-reduced-motion: reduce)');
 }
 
-/** Phones and small tablets (or touch-only devices): heavy 3D scenes are replaced by static art. */
+/** Phones and small tablets (or touch-only devices): 3D scenes use their light quality tier. */
 export function useIsCompact(): boolean {
   return useMediaQuery('(max-width: 767px), (pointer: coarse) and (max-width: 1024px)');
 }
@@ -52,4 +52,23 @@ export function hasWebGL(): boolean {
     }
   }
   return webglSupport;
+}
+
+interface NetworkInformationLike {
+  saveData?: boolean;
+}
+
+/**
+ * The visitor asked to save data (Chrome "Lite mode", Android data saver) or prefers reduced data: big
+ * downloads such as three.js are skipped. Checked once, like WebGL support.
+ */
+export function prefersSaveData(): boolean {
+  const connection = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
+  return connection?.saveData === true || window.matchMedia('(prefers-reduced-data: reduce)').matches;
+}
+
+/** CPU cores and memory as far as the browser tells them (both may be undefined). */
+export function hardwareHints(): { cores?: number; memory?: number } {
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  return { cores: navigator.hardwareConcurrency || undefined, memory };
 }

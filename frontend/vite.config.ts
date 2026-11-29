@@ -19,7 +19,7 @@ export default defineConfig({
   build: {
     // never inline files as data: URLs - the Content-Security-Policy (nginx/default.conf.template) allows fonts only from 'self'
     assetsInlineLimit: 0,
-    // three.js is big; it is loaded only by the 3D hero chunk, never on phones
+    // three.js is big; it is loaded only by the lazy 3D hero chunk (not with data saver or without WebGL)
     chunkSizeWarningLimit: 1000,
   },
   test: {

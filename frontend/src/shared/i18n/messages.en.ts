@@ -32,6 +32,7 @@ export const en: Record<MessageKey, string> = {
   'hero.scroll': 'Scroll down',
   'hero.next': 'Next event',
   'hero.prev': 'Previous event',
+  'hero.pause': 'Pause the animation',
   'event.from': 'from {price}',
   'event.buy': 'Choose seats',
   'event.details': 'Details',
