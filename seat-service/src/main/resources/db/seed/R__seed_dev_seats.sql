@@ -4,9 +4,10 @@
 -- DEMO DATA - MUST BE REPLACED BEFORE THE PUBLIC LAUNCH.
 --
 -- Re-applied on every start (${flyway:timestamp} changes the checksum, so flyway_schema_history gets one more
--- row per start - accepted for the local dev profile; run time: ${flyway:timestamp}) and safe
--- to repeat: seats are upserted by (event, row, number), only seats that are still AVAILABLE get a new price,
--- so seats held or bought through the site are never touched.
+-- row per start - accepted for the local dev profile; run time: ${flyway:timestamp}). Insert only: a seat that
+-- already exists at a (event, row, number) of the layouts is never changed - whoever made it (an earlier run, an
+-- admin through the API, a booking or a refund). A repeat run therefore does nothing; to apply a changed layout
+-- or price on an existing dev database, delete the demo seats of that event first.
 --
 -- Prices are in tiyin (long): 15000000 = 150 000 UZS. Tiers are rows, the most expensive at the front (row A):
 --   club     tables A-B (6 per row), VIP C-D (12), dance floor E-L (20)             196 seats
@@ -15,17 +16,15 @@
 --   standup  front A-C (12), back D-H (12)                                           96 seats
 --   openair  VIP A-B (20), general C-L (25)                                         290 seats
 --
--- "Sold" seats: a share of each event (sold_pct) is SOLD, picked by a hash of the seat. Only seats never touched
--- since the seed created them (version 0) are sold, so a repeat sells nothing new and a seat put back on sale
--- by a real refund stays on sale. 900013 is sold out (100); 2, 900001, 900011, 900023 are nearly sold out
--- (>= 90; 900015 is close). These SOLD seats have a random hold token and no booking, payment or ticket rows in the other
--- services: they only make the poster look real (free seats, "almost sold out"). Nothing releases them - a SOLD
--- seat goes back on sale only through a refund of its booking, and they have none.
+-- "Sold" seats: a share of each event (sold_pct) is created SOLD, picked by an md5 hash of (event, row, number)
+-- (stable, unlike hashtext). 900013 is sold out (100); 2, 900001, 900011, 900023 are nearly sold out (>= 90;
+-- 900015 is close). These SOLD seats have a random hold token and no booking, payment or ticket rows in the
+-- other services: they only make the poster look real (free seats, "almost sold out"). Nothing releases them -
+-- a SOLD seat goes back on sale only through a refund of its booking, and they have none.
 -- The seat seed cannot see event-service's database, so it does not know an event's state or owner: it also
 -- fills a demo id whose event was cancelled locally (such seats cannot be booked - hold checks the event), and
--- on a database where ids 1-3 were created by an organizer instead of the old demo seed it would add and sell
--- demo seats there too (dev databases always got ids 1-3 from the demo seed, so this needs a hand-made DB).
-DROP TABLE IF EXISTS pg_temp.demo_seat;
+-- on a database where ids 1-3 were created by an organizer instead of the old demo seed it would add demo seats
+-- there too (dev databases always got ids 1-3 from the demo seed, so this needs a hand-made DB).
 DROP TABLE IF EXISTS pg_temp.demo_layout;
 DROP TABLE IF EXISTS pg_temp.demo_event;
 
@@ -77,55 +76,35 @@ VALUES (1, 'hall', 45000000, 25000000, 15000000, 35),
        (900026, 'club', 90000000, 40000000, 15000000, 20),
        (900027, 'hall', 50000000, 30000000, 20000000, 40);
 
--- The seed's own seats: (event, row, number) of the layouts with their price. Every statement below works only on
--- these, never on other seats of the same event (e.g. a row an admin added through the API).
-CREATE TEMP TABLE demo_seat AS
-SELECT e.event_id, r.row_label, n AS seat_number,
-       CASE l.tier WHEN 1 THEN e.price1 WHEN 2 THEN e.price2 ELSE e.price3 END AS price_minor,
-       e.sold_pct
-FROM demo_event e
-         JOIN demo_layout l ON l.layout = e.layout
-         CROSS JOIN LATERAL unnest(l.row_labels) AS r(row_label)
-         CROSS JOIN LATERAL generate_series(1, l.seats_per_row) AS n;
+INSERT INTO seats (event_id, row_label, seat_number, price_minor, currency, status, hold_token, created_at,
+                   updated_at)
+SELECT d.event_id, d.row_label, d.seat_number, d.price_minor, 'UZS',
+       CASE WHEN d.sold THEN 'SOLD' ELSE 'AVAILABLE' END,
+       CASE WHEN d.sold THEN gen_random_uuid() END,
+       now(), now()
+FROM (SELECT e.event_id, r.row_label, n AS seat_number,
+             CASE l.tier WHEN 1 THEN e.price1 WHEN 2 THEN e.price2 ELSE e.price3 END AS price_minor,
+             e.sold_pct = 100
+                 OR ('x' || substr(md5(e.event_id || ':' || r.row_label || ':' || n), 1, 8))::bit(32)::bigint % 100
+                        < e.sold_pct AS sold
+      FROM demo_event e
+               JOIN demo_layout l ON l.layout = e.layout
+               CROSS JOIN LATERAL unnest(l.row_labels) AS r(row_label)
+               CROSS JOIN LATERAL generate_series(1, l.seats_per_row) AS n) d
+ON CONFLICT (event_id, row_label, seat_number) DO NOTHING;
 
-INSERT INTO seats (event_id, row_label, seat_number, price_minor, currency, status, created_at, updated_at)
-SELECT d.event_id, d.row_label, d.seat_number, d.price_minor, 'UZS', 'AVAILABLE', now(), now()
-FROM demo_seat d
-ON CONFLICT (event_id, row_label, seat_number) DO UPDATE
-    -- no version bump: a seat only repriced by the seed still counts as untouched (version 0) below; nothing
-    -- else runs while Flyway migrates, so no stale copy can exist
-    SET price_minor = EXCLUDED.price_minor,
-        updated_at  = now()
-    WHERE seats.status = 'AVAILABLE'
-      AND seats.price_minor <> EXCLUDED.price_minor;
-
--- Rows of the first seed that are not in the new layouts: event 2 row S1 (80 000 UZS). The free ones only get
--- the cheapest arena price (never sold: they may be back on sale after a real refund); the ones bought earlier
--- keep their price (on such an old database the summary of event 2 still shows that old price as the minimum).
+-- Free seats of the first seed (before the layouts), recognised by their old position and price: event 1 rows A-B
+-- 1-5 (200 000 / 150 000 UZS) and event 2 row S1 1-10 (80 000 UZS) get the price of their new tier. They are
+-- never sold here (they may be back on sale after a real refund); bought ones keep the price they were sold at.
 UPDATE seats
-SET price_minor = 20000000,
-    updated_at  = now()
-WHERE event_id = 2
-  AND row_label = 'S1'
-  AND status = 'AVAILABLE'
-  AND price_minor = 8000000;
+SET price_minor = CASE event_id WHEN 1 THEN 45000000 ELSE 20000000 END,
+    updated_at  = now(),
+    version     = version + 1
+WHERE status = 'AVAILABLE'
+  AND seat_number BETWEEN 1 AND 10
+  AND ((event_id = 1 AND row_label = 'A' AND price_minor = 20000000 AND seat_number <= 5)
+    OR (event_id = 1 AND row_label = 'B' AND price_minor = 15000000 AND seat_number <= 5)
+    OR (event_id = 2 AND row_label = 'S1' AND price_minor = 8000000));
 
--- Hash of (event, row, number) in 0..99 below the event's share, only the seed's seats still untouched (version 0).
-UPDATE seats s
-SET status     = 'SOLD',
-    hold_token = gen_random_uuid(),
-    held_until = NULL,
-    updated_at = now(),
-    version    = s.version + 1
-FROM demo_seat d
-WHERE s.event_id = d.event_id
-  AND s.row_label = d.row_label
-  AND s.seat_number = d.seat_number
-  AND s.status = 'AVAILABLE'
-  AND s.version = 0
-  AND (d.sold_pct = 100
-    OR mod(abs(hashtext(s.event_id || ':' || s.row_label || ':' || s.seat_number)::bigint), 100) < d.sold_pct);
-
-DROP TABLE pg_temp.demo_seat;
 DROP TABLE pg_temp.demo_layout;
 DROP TABLE pg_temp.demo_event;
