@@ -361,6 +361,10 @@ class EventControllerIntegrationTest {
                 .andReturn().getResponse().getContentAsString();
         long id = ((Number) JsonPath.read(created, "$.id")).longValue();
 
+        // the search finds one artist, never words taken from two neighbouring names
+        assertThat(ids(get("/api/events").param("q", "dj two"))).contains(id);
+        assertThat(ids(get("/api/events").param("q", "one dj"))).doesNotContain(id);
+
         // an update without the poster fields keeps them; an https image is accepted
         update(ORGANIZER, id, FUTURE, "PUBLISHED").andExpect(status().isOk())
                 .andExpect(jsonPath("$.category").value("CLUB"))
@@ -409,6 +413,8 @@ class EventControllerIntegrationTest {
         createWith("\"ageLimit\":22").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.ageLimit").exists());
         createWith("\"ageLimit\":-1").andExpect(status().isBadRequest());
+        // an empty image means "no image"
+        createWith("\"imageUrl\":\"\"").andExpect(status().isCreated()).andExpect(jsonPath("$.imageUrl").doesNotExist());
         createWith("\"city\":\"  \"").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.city").exists());
         // an unknown category is not a valid JSON value of the enum

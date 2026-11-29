@@ -6,7 +6,6 @@ import jakarta.persistence.criteria.Predicate;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import org.springframework.data.jpa.domain.Specification;
 import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.event.dto.EventFilter;
@@ -17,6 +16,7 @@ import uz.devlopers.event.entity.EventStatus;
 public final class EventSpecifications {
 
     private static final char LIKE_ESCAPE = '\\';
+    private static final String ARTIST_SEPARATOR = "\u0001";
 
     private EventSpecifications() {
     }
@@ -35,8 +35,9 @@ public final class EventSpecifications {
             parts.add((root, query, cb) -> cb.lessThan(root.get("startsAt"), filter.to()));
         }
         if (filter.city() != null && !filter.city().isBlank()) {
-            String city = filter.city().trim().toLowerCase(Locale.ROOT);
-            parts.add((root, query, cb) -> cb.equal(cb.lower(root.get("city")), city));
+            String city = filter.city().trim();
+            // both sides lowercased by PostgreSQL, so the same rules apply to the column and the value
+            parts.add((root, query, cb) -> cb.equal(cb.lower(root.get("city")), cb.lower(cb.literal(city))));
         }
         if (filter.q() != null && !filter.q().isBlank()) {
             parts.add(textContains(filter.q()));
@@ -74,11 +75,15 @@ public final class EventSpecifications {
         };
     }
 
-    /** Case-insensitive "contains" over the title, the venue and the artist names. % and _ are matched literally. */
+    /**
+     * Case-insensitive "contains" over the title, the venue and the artist names. % and _ are matched literally. The
+     * names are joined with a control character nobody types, so a query never matches across two artists.
+     */
     private static Specification<Event> textContains(String text) {
-        String pattern = "%" + escapeLike(text.trim().toLowerCase(Locale.ROOT)) + "%";
+        String pattern = "%" + escapeLike(text.trim()) + "%";
         return (root, query, cb) -> {
-            Expression<String> lineup = cb.function("array_to_string", String.class, root.get("lineup"), cb.literal(" "));
+            Expression<String> lineup = cb.function("array_to_string", String.class, root.get("lineup"),
+                    cb.literal(ARTIST_SEPARATOR));
             return cb.or(
                     like(cb, root.get("title"), pattern),
                     like(cb, root.get("venue"), pattern),
@@ -87,7 +92,7 @@ public final class EventSpecifications {
     }
 
     private static Predicate like(CriteriaBuilder cb, Expression<String> field, String pattern) {
-        return cb.like(cb.lower(field), pattern, LIKE_ESCAPE);
+        return cb.like(cb.lower(field), cb.lower(cb.literal(pattern)), LIKE_ESCAPE);
     }
 
     private static String escapeLike(String text) {

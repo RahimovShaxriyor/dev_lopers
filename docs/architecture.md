@@ -13,7 +13,7 @@ flowchart LR
     gw --> id[identity-service :8086]
     gw --- rd[(Redis: rate limit)]
 
-    st -.->|GET /internal/events/id| ev
+    st -.->|GET /internal/events/id, ids| ev
     tk -.->|GET /internal/events/id owner| ev
     bk -.->|/internal/seats/** hold, extend, sell, release, return| st
     bk -.->|/internal/tickets issue, cancel| tk

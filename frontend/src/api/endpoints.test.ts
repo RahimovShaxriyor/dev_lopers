@@ -51,7 +51,9 @@ describe('catalogue API', () => {
     expect(
       isEventDto({ ...EVENT, imageUrl: null, category: 'CLUB', lineup: ['DJ One'], ageLimit: 18, city: 'Tashkent', tags: [] }),
     ).toBe(true);
-    expect(isEventDto({ ...EVENT, category: 'OPERA' })).toBe(false);
+    // a genre added by a newer backend does not break the page
+    expect(isEventDto({ ...EVENT, category: 'THEATRE' })).toBe(true);
+    expect(isEventDto({ ...EVENT, category: 42 })).toBe(false);
     expect(isEventDto({ ...EVENT, lineup: 'DJ One' })).toBe(false);
     expect(isEventDto({ ...EVENT, ageLimit: 1.5 })).toBe(false);
     expect(isEventDto({ ...EVENT, status: undefined })).toBe(false);
@@ -85,7 +87,7 @@ describe('catalogue API', () => {
   });
 
   it('turns a catalogue page of the wrong shape into an ApiError', async () => {
-    stubFetch({ items: [{ ...EVENT, category: 'OPERA' }], page: 0, size: 20, totalElements: 1, totalPages: 1 });
+    stubFetch({ items: [{ ...EVENT, lineup: 'DJ One' }], page: 0, size: 20, totalElements: 1, totalPages: 1 });
     await expect(api.findEvents({ upcoming: true })).rejects.toBeInstanceOf(ApiError);
   });
 });

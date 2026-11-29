@@ -121,12 +121,12 @@
 
 | Поле | Правило | По умолчанию |
 |---|---|---|
-| `imageUrl` | путь на нашем сайте (`/images/events/x.webp`, не `//host`) или `https://...`; до 500 символов; `javascript:`, `data:`, `http:` — 400 | `null` |
+| `imageUrl` | путь на нашем сайте (`/images/events/x.webp`, не `//host`) или `https://...`; до 500 символов; `javascript:`, `data:`, `http:` — 400; `""` = без картинки | `null` |
 | `category` | `CLUB`, `CONCERT`, `OPEN_AIR`, `PARTY`, `FESTIVAL`, `STANDUP`, `JAZZ`, `OTHER` | `OTHER` |
 | `lineup` | имена артистов по порядку афиши, до 20, каждое до 100 символов (повтор убирается) | `[]` |
 | `ageLimit` | 0–21 | `null` (не указан) |
 | `city` | до 100 символов | `Tashkent` |
-| `tags` | до 10 меток по 30 символов, хранятся в нижнем регистре без повторов | `[]` |
+| `tags` | до 10 меток по 30 символов; повтор (в любом регистре) убирается, остаётся первое написание | `[]` |
 
 ```json
 {"title":"Techno Night","venue":"Club","startsAt":"2027-01-20T23:00:00+05:00","status":"PUBLISHED","imageUrl":"/images/events/techno.webp","category":"CLUB","lineup":["DJ One","DJ Two"],"ageLimit":18,"city":"Tashkent","tags":["techno"]}
@@ -153,7 +153,7 @@
 | `category` | один или несколько жанров: `category=CLUB,JAZZ` или `category=CLUB&category=JAZZ`; неизвестный — 400 `BAD_REQUEST` |
 | `from`, `to` | начало в диапазоне `[from, to)`, ISO-8601 (`2027-01-01T00:00:00Z`); `from` ≥ `to` — 400 `INVALID_DATE_RANGE` |
 | `city` | город без учёта регистра |
-| `q` | часть названия, площадки или имени артиста, без учёта регистра (до 100 символов; `%` и `_` — обычные символы) |
+| `q` | часть названия, площадки или имени одного артиста, без учёта регистра (до 100 символов; `%` и `_` — обычные символы) |
 | `upcoming=true` | только `PUBLISHED`, которые ещё не начались |
 
 Пример: `GET /api/events?upcoming=true&category=CLUB,PARTY&from=2027-01-01T00:00:00Z&to=2027-02-01T00:00:00Z&city=Tashkent&q=dj`.
@@ -206,10 +206,10 @@
 ```
 
 - `minPriceMinor`/`maxPriceMinor` — по всем местам; `minAvailablePriceMinor` — самое дешёвое свободное место
-  («от ...»), `null` — свободных нет (sold out).
+  («от ...»), `null` — свободных нет (sold out) или мероприятие `CANCELLED`/`COMPLETED`.
 - Цены и `currency` — `null`, если мест ещё нет или у мероприятия места в разных валютах (количества считаются всё равно).
-- `availableSeats` — свободные сейчас (просроченный hold считается свободным). Открыто ли мероприятие для брони,
-  говорит его `status` в event-service: у `CANCELLED`/`COMPLETED` свободные места не продаются.
+- `availableSeats` — свободные сейчас (просроченный hold считается свободным); у `CANCELLED`/`COMPLETED` всегда `0`.
+  Начавшееся `PUBLISHED` мероприятие уже не бронируется — это видно по его `startsAt`.
 
 ## Bookings — `/api/bookings` (нужен токен; доступны только свои брони)
 

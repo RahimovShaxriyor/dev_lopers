@@ -84,7 +84,7 @@ class EventServiceTest {
                 ORGANIZER);
 
         assertThat(created.lineup()).containsExactly("DJ One", "DJ Two");
-        assertThat(created.tags()).containsExactly("techno", "rooftop");
+        assertThat(created.tags()).containsExactly("Techno", "Rooftop");
         assertThat(created.city()).isEqualTo("Samarkand");
         assertThat(created.ageLimit()).isEqualTo(18);
 

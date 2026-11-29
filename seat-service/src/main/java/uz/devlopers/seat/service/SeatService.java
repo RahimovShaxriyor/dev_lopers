@@ -134,9 +134,13 @@ public class SeatService {
     public List<EventSeatSummary> summarize(List<Long> eventIds, CurrentUser viewer) {
         Set<Long> requested = new LinkedHashSet<>(eventIds);
         Set<Long> visible = new HashSet<>();
+        Set<Long> closed = new HashSet<>();
         for (EventSummary event : eventClient.getEvents(requested)) {
             if (viewer == null ? event.isVisibleTo(null, false) : event.isVisibleTo(viewer.id(), viewer.isAdmin())) {
                 visible.add(event.id());
+                if (event.isFinal()) {
+                    closed.add(event.id());
+                }
             }
         }
         if (visible.isEmpty()) {
@@ -146,20 +150,23 @@ public class SeatService {
                 .collect(Collectors.groupingBy(SeatSummaryRow::getEventId));
         return requested.stream()
                 .filter(visible::contains)
-                .map(id -> toSummary(id, rows.getOrDefault(id, List.of())))
+                .map(id -> toSummary(id, rows.getOrDefault(id, List.of()), closed.contains(id)))
                 .toList();
     }
 
-    /** No rows = no seats yet; several rows = several currencies (prices cannot be compared, counts still add up). */
-    private static EventSeatSummary toSummary(Long eventId, List<SeatSummaryRow> rows) {
+    /**
+     * No rows = no seats yet; several rows = several currencies (prices cannot be compared, counts still add up). A
+     * CANCELLED or COMPLETED event ({@code closed}) sells nothing: no free seats and no "from" price.
+     */
+    private static EventSeatSummary toSummary(Long eventId, List<SeatSummaryRow> rows, boolean closed) {
         long total = rows.stream().mapToLong(SeatSummaryRow::getTotalSeats).sum();
-        long available = rows.stream().mapToLong(SeatSummaryRow::getAvailableSeats).sum();
+        long available = closed ? 0 : rows.stream().mapToLong(SeatSummaryRow::getAvailableSeats).sum();
         if (rows.size() != 1) {
             return new EventSeatSummary(eventId, null, null, null, null, total, available);
         }
         SeatSummaryRow row = rows.get(0);
         return new EventSeatSummary(eventId, row.getMinPriceMinor(), row.getMaxPriceMinor(),
-                row.getMinAvailablePriceMinor(), row.getCurrency(), total, available);
+                closed ? null : row.getMinAvailablePriceMinor(), row.getCurrency(), total, available);
     }
 
     public SeatResponse getSeat(Long seatId, CurrentUser viewer) {

@@ -4,8 +4,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
@@ -72,7 +74,7 @@ public class EventService {
         event.setVenue(request.venue().trim());
         event.setStartsAt(request.startsAt().toInstant());
         event.setStatus(status);
-        event.setImageUrl(request.imageUrl());
+        event.setImageUrl(request.imageUrl() == null || request.imageUrl().isEmpty() ? null : request.imageUrl());
         event.setCategory(request.category() != null ? request.category() : EventCategory.OTHER);
         event.setLineup(names(request.lineup()));
         event.setAgeLimit(ageLimit(request.ageLimit()));
@@ -212,9 +214,16 @@ public class EventService {
         return names == null ? List.of() : names.stream().map(String::trim).distinct().toList();
     }
 
-    /** Trimmed lower-case labels; a label listed twice is kept once. */
+    /**
+     * Trimmed labels; a label repeated in another case is kept once, in its first spelling (the spelling is not
+     * changed, so the validated length is the stored one).
+     */
     private static List<String> tags(List<String> tags) {
-        return tags == null ? List.of() : tags.stream().map(tag -> tag.trim().toLowerCase(Locale.ROOT)).distinct().toList();
+        if (tags == null) {
+            return List.of();
+        }
+        Set<String> seen = new HashSet<>();
+        return tags.stream().map(String::trim).filter(tag -> seen.add(tag.toLowerCase(Locale.ROOT))).toList();
     }
 
     private static Short ageLimit(Integer ageLimit) {

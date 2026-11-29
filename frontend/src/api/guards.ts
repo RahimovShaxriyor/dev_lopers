@@ -1,5 +1,4 @@
 import type { BookingDto, EventDto, Page, PaymentDto, SeatSummaryDto, TicketDto, TokenDto } from './types';
-import { EVENT_CATEGORIES } from './types';
 
 /*
  * Small hand-written checks of the answers the purchase depends on. They check only what the screens use
@@ -21,7 +20,6 @@ const BOOKING_STATUSES = oneOf('PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED', '
 const PAYMENT_STATUSES = oneOf('PENDING', 'SUCCESS', 'FAILED', 'REFUND_PENDING', 'REFUNDED');
 const TICKET_STATUSES = oneOf('VALID', 'USED', 'CANCELLED');
 const EVENT_STATUSES = oneOf('DRAFT', 'PUBLISHED', 'CANCELLED', 'COMPLETED');
-const EVENT_CATEGORY = oneOf(...EVENT_CATEGORIES);
 const isTextList = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === 'string');
 const isCount = (value: unknown) => isInt(value) && value >= 0;
 
@@ -80,7 +78,7 @@ export function isEventDto(value: unknown): value is EventDto {
     isText(value.startsAt) &&
     EVENT_STATUSES(value.status) &&
     isOptional(value.imageUrl, isText) &&
-    isOptional(value.category, EVENT_CATEGORY) &&
+    isOptional(value.category, isText) &&
     isOptional(value.lineup, isTextList) &&
     isOptional(value.ageLimit, isCount) &&
     isOptional(value.city, (text) => typeof text === 'string') &&

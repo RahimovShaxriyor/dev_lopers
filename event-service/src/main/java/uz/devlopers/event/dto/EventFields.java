@@ -5,8 +5,8 @@ public final class EventFields {
 
     /**
      * A path on this site ({@code /images/events/x.webp}, not {@code //host}) or an https URL without spaces or quotes.
-     * Anything else ({@code javascript:}, {@code data:}, {@code http:}) is refused. The empty string is allowed only in
-     * an update, where it removes the image.
+     * Anything else ({@code javascript:}, {@code data:}, {@code http:}) is refused. The empty string means "no image"
+     * (in an update it removes the image).
      */
     public static final String IMAGE_URL_PATTERN = "^(/[A-Za-z0-9._~%-][A-Za-z0-9._~%/-]*|https://[^\\s\"'<>\\\\]+)$";
     public static final String IMAGE_URL_OR_EMPTY_PATTERN = "^$|" + IMAGE_URL_PATTERN;

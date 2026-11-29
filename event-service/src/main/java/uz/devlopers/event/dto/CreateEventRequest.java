@@ -4,7 +4,7 @@ import static uz.devlopers.event.dto.EventFields.AGE_LIMIT_MAX;
 import static uz.devlopers.event.dto.EventFields.ARTIST_MAX;
 import static uz.devlopers.event.dto.EventFields.CITY_MAX;
 import static uz.devlopers.event.dto.EventFields.IMAGE_URL_MAX;
-import static uz.devlopers.event.dto.EventFields.IMAGE_URL_PATTERN;
+import static uz.devlopers.event.dto.EventFields.IMAGE_URL_OR_EMPTY_PATTERN;
 import static uz.devlopers.event.dto.EventFields.LINEUP_MAX_ITEMS;
 import static uz.devlopers.event.dto.EventFields.TAGS_MAX_ITEMS;
 import static uz.devlopers.event.dto.EventFields.TAG_MAX;
@@ -24,7 +24,8 @@ import uz.devlopers.event.entity.EventStatus;
 /**
  * @param startsAt ISO-8601 date-time with offset, e.g. {@code 2026-12-20T19:00:00+05:00}
  * @param status   optional, defaults to DRAFT
- * @param imageUrl optional cover: {@code /images/events/x.webp} or an https URL (see {@link EventFields})
+ * @param imageUrl optional cover: {@code /images/events/x.webp} or an https URL (see {@link EventFields}); {@code ""}
+ *                 = no image
  * @param category optional, defaults to OTHER
  * @param lineup   optional artist names (at most 20)
  * @param ageLimit optional minimum age, 0-21
@@ -37,7 +38,7 @@ public record CreateEventRequest(
         @NotBlank @Size(max = 300) String venue,
         @NotNull @Future OffsetDateTime startsAt,
         EventStatus status,
-        @Size(max = IMAGE_URL_MAX) @Pattern(regexp = IMAGE_URL_PATTERN) String imageUrl,
+        @Size(max = IMAGE_URL_MAX) @Pattern(regexp = IMAGE_URL_OR_EMPTY_PATTERN) String imageUrl,
         EventCategory category,
         @Size(max = LINEUP_MAX_ITEMS) List<@NotBlank @Size(max = ARTIST_MAX) String> lineup,
         @Min(0) @Max(AGE_LIMIT_MAX) Integer ageLimit,

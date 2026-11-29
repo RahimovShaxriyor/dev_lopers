@@ -215,7 +215,7 @@ expect_eq "400 true" "$status $(body | jq '.errors.imageUrl != null')" "an image
 status=$(request POST /api/events "$(jq -c '.lineup = [range(21) | "Artist \(.)"]' <<<"$poster_body")" "$ORGANIZER")
 expect_eq "400 true" "$status $(body | jq '.errors.lineup != null')" "more than 20 artists are refused"
 status=$(request POST /api/events "$poster_body" "$ORGANIZER")
-expect_eq "201 CLUB 18 techno" "$status $(body | jq -r '"\(.category) \(.ageLimit) \(.tags[0])"')" "event with poster fields created"
+expect_eq "201 CLUB 18 Techno" "$status $(body | jq -r '"\(.category) \(.ageLimit) \(.tags[0])"')" "event with poster fields created"
 POSTER_ID=$(body | jq -r .id); CREATED_EVENTS+=("$POSTER_ID")
 status=$(request POST /api/events "$(jq -c '.status = "DRAFT"' <<<"$poster_body")" "$ORGANIZER")
 POSTER_DRAFT=$(body | jq -r .id); CREATED_EVENTS+=("$POSTER_DRAFT")

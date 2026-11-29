@@ -36,12 +36,13 @@ export interface EventDto {
   status: EventStatus;
   /** A path on this site ("/images/events/x.webp") or an https URL; null = no image. */
   imageUrl?: string | null;
-  category?: EventCategory;
+  /** One of EVENT_CATEGORIES; a newer backend may send a genre this site does not know yet (show it as OTHER). */
+  category?: EventCategory | (string & {});
   /** Artist names in poster order. */
   lineup?: string[];
   /** Minimum visitor age (0-21); null = not stated. */
   ageLimit?: number | null;
-  city?: string;
+  city?: string | null;
   tags?: string[];
 }
 

@@ -139,6 +139,16 @@ class SeatServiceTest {
     }
 
     @Test
+    void cancelledEventHasNoFreeSeatsInTheSummary() {
+        when(eventClient.getEvents(any())).thenReturn(List.of(
+                new EventSummary(1L, "CANCELLED", NOW.plusSeconds(3600), "organizer-1")));
+        when(seatRepository.summarize(any(), any())).thenReturn(List.of(row(1L, "UZS", 100L, 200L, 3L, 2L)));
+
+        assertThat(seatService.summarize(List.of(1L), null))
+                .containsExactly(new EventSeatSummary(1L, 100L, 200L, null, "UZS", 3, 0));
+    }
+
+    @Test
     void summaryOfOnlyHiddenEventsDoesNotQueryTheSeats() {
         when(eventClient.getEvents(any())).thenReturn(List.of(
                 new EventSummary(1L, "DRAFT", NOW.plusSeconds(3600), "organizer-1")));
