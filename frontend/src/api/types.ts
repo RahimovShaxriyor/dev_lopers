@@ -13,6 +13,20 @@ export interface Page<T> {
 
 export type EventStatus = 'DRAFT' | 'PUBLISHED' | 'CANCELLED' | 'COMPLETED';
 
+export type EventCategory = 'CLUB' | 'CONCERT' | 'OPEN_AIR' | 'PARTY' | 'FESTIVAL' | 'STANDUP' | 'JAZZ' | 'OTHER';
+
+export const EVENT_CATEGORIES: readonly EventCategory[] = [
+  'CLUB',
+  'CONCERT',
+  'OPEN_AIR',
+  'PARTY',
+  'FESTIVAL',
+  'STANDUP',
+  'JAZZ',
+  'OTHER',
+];
+
+/** The poster fields (imageUrl ... tags) are optional: older backends do not send them. */
 export interface EventDto {
   id: number;
   title: string;
@@ -20,6 +34,45 @@ export interface EventDto {
   venue: string;
   startsAt: string;
   status: EventStatus;
+  /** A path on this site ("/images/events/x.webp") or an https URL; null = no image. */
+  imageUrl?: string | null;
+  category?: EventCategory;
+  /** Artist names in poster order. */
+  lineup?: string[];
+  /** Minimum visitor age (0-21); null = not stated. */
+  ageLimit?: number | null;
+  city?: string;
+  tags?: string[];
+}
+
+/** Filters of GET /events; all optional and combined with AND. from/to are ISO-8601 moments (to is exclusive). */
+export interface EventFilters {
+  status?: EventStatus;
+  categories?: readonly EventCategory[];
+  from?: string;
+  to?: string;
+  city?: string;
+  /** Part of the title, the venue or an artist name (at most 100 characters). */
+  q?: string;
+  /** Only PUBLISHED events that have not started yet. */
+  upcoming?: boolean;
+  page?: number;
+  /** At most 100. */
+  size?: number;
+}
+
+/**
+ * Prices and free seats of one event (GET /seats/summary). Prices are null when the event has no seats yet or mixes
+ * currencies; minAvailablePriceMinor is null when nothing is free (sold out).
+ */
+export interface SeatSummaryDto {
+  eventId: number;
+  minPriceMinor: number | null;
+  maxPriceMinor: number | null;
+  minAvailablePriceMinor: number | null;
+  currency: string | null;
+  totalSeats: number;
+  availableSeats: number;
 }
 
 /** status is the effective one: an expired hold is already shown as AVAILABLE. */

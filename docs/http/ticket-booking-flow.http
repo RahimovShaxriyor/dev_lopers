@@ -44,13 +44,22 @@ Authorization: Bearer {{adminToken}}
   "description": "Live jazz evening",
   "venue": "Turkiston Palace, Tashkent",
   "startsAt": "2027-01-20T19:00:00+05:00",
-  "status": "PUBLISHED"
+  "status": "PUBLISHED",
+  "imageUrl": "/images/events/jazz-night.webp",
+  "category": "JAZZ",
+  "lineup": ["Tashkent Jazz Band", "Guest Trio"],
+  "ageLimit": 16,
+  "city": "Tashkent",
+  "tags": ["live", "jazz"]
 }
 
 > {% client.global.set("eventId", response.body.id); %}
 
 ### List published events
 GET {{gateway}}/api/events?status=PUBLISHED&page=0&size=20
+
+### Poster filters: upcoming jazz and concerts in Tashkent in January, searching an artist name
+GET {{gateway}}/api/events?upcoming=true&category=JAZZ,CONCERT&city=Tashkent&from=2027-01-01T00:00:00Z&to=2027-02-01T00:00:00Z&q=jazz%20band
 
 ### Get event
 GET {{gateway}}/api/events/{{eventId}}
@@ -89,6 +98,9 @@ GET {{gateway}}/api/seats?eventId={{eventId}}&availableOnly=true
 
 ### Seat availability
 GET {{gateway}}/api/seats/{{seatId}}/availability
+
+### Prices and free seats of several cards at once (other organizers' drafts are left out)
+GET {{gateway}}/api/seats/summary?eventIds={{eventId}},1,2
 
 ### 4. Book the seat
 POST {{gateway}}/api/bookings

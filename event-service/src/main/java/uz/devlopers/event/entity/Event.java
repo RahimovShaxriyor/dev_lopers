@@ -10,6 +10,10 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "events")
@@ -42,6 +46,31 @@ public class Event {
      */
     @Column(name = "organizer_id", length = 64, updatable = false)
     private String organizerId;
+
+    /** Cover image: a path on this site ({@code /images/...}) or an https URL; {@code null} = no image. */
+    @Column(name = "image_url", length = 500)
+    private String imageUrl;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private EventCategory category = EventCategory.OTHER;
+
+    /** Artist names in poster order (text[]). */
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(nullable = false, columnDefinition = "text[]")
+    private List<String> lineup = new ArrayList<>();
+
+    /** Minimum visitor age (0-21); {@code null} = not stated. */
+    @Column(name = "age_limit")
+    private Short ageLimit;
+
+    @Column(nullable = false, length = 100)
+    private String city = "Tashkent";
+
+    /** Free labels (text[]). */
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(nullable = false, columnDefinition = "text[]")
+    private List<String> tags = new ArrayList<>();
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -108,6 +137,54 @@ public class Event {
     /** The owner and ADMINs may change the event; an event without an owner belongs to the ADMINs. */
     public boolean isManagedBy(String userId, boolean admin) {
         return admin || (organizerId != null && organizerId.equals(userId));
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
+    }
+
+    public EventCategory getCategory() {
+        return category;
+    }
+
+    public void setCategory(EventCategory category) {
+        this.category = category;
+    }
+
+    public List<String> getLineup() {
+        return lineup;
+    }
+
+    public void setLineup(List<String> lineup) {
+        this.lineup = new ArrayList<>(lineup);
+    }
+
+    public Short getAgeLimit() {
+        return ageLimit;
+    }
+
+    public void setAgeLimit(Short ageLimit) {
+        this.ageLimit = ageLimit;
+    }
+
+    public String getCity() {
+        return city;
+    }
+
+    public void setCity(String city) {
+        this.city = city;
+    }
+
+    public List<String> getTags() {
+        return tags;
+    }
+
+    public void setTags(List<String> tags) {
+        this.tags = new ArrayList<>(tags);
     }
 
     public Instant getCreatedAt() {

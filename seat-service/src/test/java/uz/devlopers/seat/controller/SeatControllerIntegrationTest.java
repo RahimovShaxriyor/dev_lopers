@@ -1,5 +1,6 @@
 package uz.devlopers.seat.controller;
 
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -12,8 +13,11 @@ import static uz.devlopers.common.security.TestJwts.user;
 import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Collection;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Collectors;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -307,6 +311,86 @@ class SeatControllerIntegrationTest {
     }
 
     @Test
+    void summaryGivesPricesAndFreeSeatsOfVisibleEventsOnly() throws Exception {
+        long busy = eventId;
+        long soldOut = eventId + 1;
+        long draft = eventId + 2;
+        long unknown = eventId + 3;
+        long empty = eventId + 4;
+        when(eventClient.getEvents(anyCollection())).thenAnswer(inv -> {
+            Collection<Long> ids = inv.getArgument(0);
+            return ids.stream().filter(id -> id != unknown)
+                    .map(id -> new EventSummary(id, id == draft ? "DRAFT" : "PUBLISHED",
+                            Instant.now().plus(5, ChronoUnit.DAYS), "organizer-1"))
+                    .toList();
+        });
+        long cheap = createSeatFor(busy, "A", 1, 10_000_000);
+        long middle = createSeatFor(busy, "A", 2, 20_000_000);
+        createSeatFor(busy, "A", 3, 30_000_000);
+        long expired = createSeatFor(busy, "A", 4, 25_000_000);
+        UUID buyer = UUID.randomUUID();
+        hold(cheap, buyer, Instant.now().plus(5, ChronoUnit.MINUTES)).andExpect(status().isOk());
+        tokenCall(cheap, "sell", buyer).andExpect(status().isOk());
+        hold(middle, UUID.randomUUID(), Instant.now().plus(5, ChronoUnit.MINUTES)).andExpect(status().isOk());
+        // a hold that ended long ago counts as free
+        Instant longAgo = Instant.now().minus(20, ChronoUnit.MINUTES);
+        seatRepository.hold(expired, UUID.randomUUID(), Instant.now().minus(5, ChronoUnit.MINUTES), longAgo, longAgo);
+        long last = createSeatFor(soldOut, "B", 1, 50_000_000);
+        UUID lastBuyer = UUID.randomUUID();
+        hold(last, lastBuyer, Instant.now().plus(5, ChronoUnit.MINUTES)).andExpect(status().isOk());
+        tokenCall(last, "sell", lastBuyer).andExpect(status().isOk());
+        createSeatFor(draft, "C", 1, 7_000_000);
+        String ids = busy + "," + soldOut + "," + draft + "," + unknown + "," + empty;
+
+        mockMvc.perform(get("/api/seats/summary").param("eventIds", ids))
+                .andExpect(status().isOk())
+                // the draft (anonymous caller) and the unknown event are left out; the order follows the request
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].eventId").value(busy))
+                .andExpect(jsonPath("$[0].minPriceMinor").value(10_000_000))
+                .andExpect(jsonPath("$[0].maxPriceMinor").value(30_000_000))
+                .andExpect(jsonPath("$[0].minAvailablePriceMinor").value(25_000_000))
+                .andExpect(jsonPath("$[0].currency").value("UZS"))
+                .andExpect(jsonPath("$[0].totalSeats").value(4))
+                .andExpect(jsonPath("$[0].availableSeats").value(2))
+                .andExpect(jsonPath("$[1].eventId").value(soldOut))
+                .andExpect(jsonPath("$[1].availableSeats").value(0))
+                .andExpect(jsonPath("$[1].totalSeats").value(1))
+                .andExpect(jsonPath("$[1].minAvailablePriceMinor").doesNotExist())
+                .andExpect(jsonPath("$[1].minPriceMinor").value(50_000_000))
+                .andExpect(jsonPath("$[2].eventId").value(empty))
+                .andExpect(jsonPath("$[2].totalSeats").value(0))
+                .andExpect(jsonPath("$[2].minPriceMinor").doesNotExist());
+        mockMvc.perform(get("/api/seats/summary").param("eventIds", ids)
+                        .with(user("organizer-2", Roles.USER, Roles.ORGANIZER)))
+                .andExpect(jsonPath("$.length()").value(3));
+        mockMvc.perform(get("/api/seats/summary").param("eventIds", ids)
+                        .with(user("organizer-1", Roles.USER, Roles.ORGANIZER)))
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$[2].eventId").value(draft))
+                .andExpect(jsonPath("$[2].minPriceMinor").value(7_000_000));
+        mockMvc.perform(get("/api/seats/summary").param("eventIds", String.valueOf(draft)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void summaryAsksForAtMostOneHundredEvents() throws Exception {
+        String tooMany = LongStream.rangeClosed(1, 101).mapToObj(String::valueOf).collect(Collectors.joining(","));
+        mockMvc.perform(get("/api/seats/summary").param("eventIds", tooMany))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mockMvc.perform(get("/api/seats/summary"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+        mockMvc.perform(get("/api/seats/summary").param("eventIds", "1,abc"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/seats/summary").param("eventIds", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
     void holdTimeMustBeInTheFuture() throws Exception {
         long seatId = createSeat("F", 1, 100);
         hold(seatId, UUID.randomUUID(), Instant.now().minus(1, ChronoUnit.MINUTES))
@@ -380,6 +464,17 @@ class SeatControllerIntegrationTest {
         mockMvc.perform(post("/api/seats").with(user("admin-1", Roles.USER, Roles.ADMIN))
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isCreated());
+    }
+
+    private long createSeatFor(long event, String row, int number, long priceMinor) throws Exception {
+        String body = """
+                {"eventId":%d,"seats":[{"rowLabel":"%s","seatNumber":%d,"priceMinor":%d}]}
+                """.formatted(event, row, number, priceMinor);
+        String response = mockMvc.perform(post("/api/seats").with(user("organizer-1", Roles.USER, Roles.ORGANIZER))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(response, "$[0].id")).longValue();
     }
 
     private ResultActions createSeatRequest(String row, int number, long priceMinor) throws Exception {

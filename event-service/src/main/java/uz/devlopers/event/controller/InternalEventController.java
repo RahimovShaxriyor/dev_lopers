@@ -3,6 +3,10 @@ package uz.devlopers.event.controller;
 import io.swagger.v3.oas.annotations.Hidden;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,7 +19,7 @@ import uz.devlopers.event.service.EventService;
 
 /**
  * Service-to-service API (role SERVICE) used by seat-service, ticket-service and booking-service: the event in any
- * status, with its owner, and the list of cancelled events. The gateway does NOT route /internal/**.
+ * status, with its owner (one or a batch), and the list of cancelled events. The gateway does NOT route /internal/**.
  */
 @Hidden
 @RestController
@@ -26,6 +30,12 @@ public class InternalEventController {
 
     public InternalEventController(EventService eventService) {
         this.eventService = eventService;
+    }
+
+    /** The events with these ids that exist (unknown ids are left out), at most 100 ids per call. */
+    @GetMapping
+    public List<InternalEventResponse> list(@RequestParam @NotEmpty @Size(max = 100) List<@NotNull @Positive Long> ids) {
+        return eventService.getInternal(ids);
     }
 
     @GetMapping("/{id}")

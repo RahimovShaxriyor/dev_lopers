@@ -9,7 +9,8 @@
 #
 # Scenario: users register and log in -> admin makes two of them ORGANIZER -> organizer creates
 #           an event and seats (the other organizer cannot change it, add seats or check its tickets; drafts
-#           are hidden from others; status transitions are checked) -> user books, pays, gets a confirmed
+#           are hidden from others; status transitions are checked; poster fields, list filters and the card
+#           summary of prices and free seats) -> user books, pays, gets a confirmed
 #           booking and a ticket -> organizer checks the QR code (once: a second scan is refused). Plus security checks (401/403, other user's data, forged token,
 #           refresh token rotation), idempotent payment replay, declined payment releases the booking,
 #           per-user idempotency keys, cancel, refund (ticket cancelled, QR refused, seat back on sale), own lists,
@@ -203,6 +204,43 @@ echo "3. List available seats"
 status=$(request GET "/api/seats?eventId=$EVENT_ID&availableOnly=true")
 expect_eq 200 "$status" "available seats listed"
 expect_eq 3 "$(body | jq length)" "available seat count"
+
+echo "3b. Poster fields, list filters and the price/seat summary of cards"
+POSTER_CITY="SmokeCity$RUN_ID"
+poster_body=$(jq -nc --arg t "Smoke Poster $RUN_ID" --arg s "$STARTS_AT" --arg c "$POSTER_CITY" --arg a "Smoke DJ $RUN_ID" \
+  '{title: $t, venue: "Club", startsAt: $s, status: "PUBLISHED", imageUrl: "/images/events/smoke.webp",
+    category: "CLUB", lineup: [$a, "Guest"], ageLimit: 18, city: $c, tags: ["Techno"]}')
+status=$(request POST /api/events "$(jq -c '.imageUrl = "javascript:alert(1)"' <<<"$poster_body")" "$ORGANIZER")
+expect_eq "400 true" "$status $(body | jq '.errors.imageUrl != null')" "an image URL other than /path or https:// is refused"
+status=$(request POST /api/events "$(jq -c '.lineup = [range(21) | "Artist \(.)"]' <<<"$poster_body")" "$ORGANIZER")
+expect_eq "400 true" "$status $(body | jq '.errors.lineup != null')" "more than 20 artists are refused"
+status=$(request POST /api/events "$poster_body" "$ORGANIZER")
+expect_eq "201 CLUB 18 techno" "$status $(body | jq -r '"\(.category) \(.ageLimit) \(.tags[0])"')" "event with poster fields created"
+POSTER_ID=$(body | jq -r .id); CREATED_EVENTS+=("$POSTER_ID")
+status=$(request POST /api/events "$(jq -c '.status = "DRAFT"' <<<"$poster_body")" "$ORGANIZER")
+POSTER_DRAFT=$(body | jq -r .id); CREATED_EVENTS+=("$POSTER_DRAFT")
+expect_eq 201 "$status" "a draft in the same city"
+status=$(request GET "/api/events?city=$POSTER_CITY&category=CLUB,JAZZ&upcoming=true")
+expect_eq "200 $POSTER_ID" "$status $(body | jq -r '[.items[].id] | join(",")')" "filter by city + category + upcoming (the draft is hidden)"
+status=$(request GET "/api/events?city=$POSTER_CITY&category=JAZZ")
+expect_eq 0 "$(body | jq .totalElements)" "another category finds nothing ($status)"
+status=$(request GET "/api/events?q=smoke%20dj%20$RUN_ID")
+expect_eq "$POSTER_ID" "$(body | jq -r '[.items[].id] | join(",")')" "text search finds the event by an artist name ($status)"
+FROM_AT="$(date -u -v+8d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '+8 days' +%Y-%m-%dT%H:%M:%SZ)"
+status=$(request GET "/api/events?city=$POSTER_CITY&from=$FROM_AT")
+expect_eq 0 "$(body | jq .totalElements)" "an event before 'from' is not listed ($status)"
+status=$(request GET "/api/events?from=$FROM_AT&to=$STARTS_AT")
+expect_eq "400 INVALID_DATE_RANGE" "$status $(body | jq -r .code)" "'from' must be before 'to'"
+status=$(request POST /api/seats "{\"eventId\":$POSTER_ID,\"seats\":[{\"rowLabel\":\"A\",\"seatNumber\":1,\"priceMinor\":20000000},{\"rowLabel\":\"A\",\"seatNumber\":2,\"priceMinor\":30000000}]}" "$ORGANIZER")
+expect_eq 201 "$status" "two seats with different prices"
+status=$(request POST /api/seats "{\"eventId\":$POSTER_DRAFT,\"seats\":[{\"rowLabel\":\"A\",\"seatNumber\":1,\"priceMinor\":100}]}" "$ORGANIZER")
+expect_eq 201 "$status" "a seat in the draft"
+status=$(request GET "/api/seats/summary?eventIds=$POSTER_ID,$EVENT_ID,$POSTER_DRAFT")
+expect_eq "200 2" "$status $(body | jq length)" "summary of three events: the draft is left out for a visitor"
+expect_eq "20000000 30000000 UZS 2 2" "$(body | jq -r ".[] | select(.eventId == $POSTER_ID) | \"\(.minPriceMinor) \(.maxPriceMinor) \(.currency) \(.totalSeats) \(.availableSeats)\"")" "prices and free seats of the poster event"
+expect_eq "3 3" "$(body | jq -r ".[] | select(.eventId == $EVENT_ID) | \"\(.totalSeats) \(.availableSeats)\"")" "free seats of the main event"
+status=$(request GET "/api/seats/summary?eventIds=$POSTER_ID,$POSTER_DRAFT" "" "$ORGANIZER")
+expect_eq "200 2" "$status $(body | jq length)" "the organizer also gets the summary of own draft"
 
 echo "4. Book seat A-1 as alice"
 status=$(request POST /api/bookings "{\"seatId\":$SEAT_1}")

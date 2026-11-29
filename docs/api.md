@@ -102,7 +102,7 @@
 | Метод | Путь | Ответ |
 |---|---|---|
 | POST | `/api/events` | 201 + `Location` (роль `ORGANIZER` или `ADMIN`; создатель становится владельцем) / 409 `EVENT_STATUS_TRANSITION_INVALID` |
-| GET | `/api/events?status=PUBLISHED&page=0&size=20` | 200, страница (size ≤ 100), сортировка по `startsAt`; черновики — только свои (`ADMIN` — все) |
+| GET | `/api/events?status=PUBLISHED&page=0&size=20` | 200, страница (size ≤ 100), сортировка по `startsAt` (ближайшие первыми); черновики — только свои (`ADMIN` — все); фильтры — ниже / 400 `INVALID_DATE_RANGE`, `VALIDATION_FAILED` |
 | GET | `/api/events/{id}` | 200 / 404 (в том числе чужой `DRAFT`) |
 | PUT | `/api/events/{id}` | 200 (полное обновление, владелец или `ADMIN`; для других 404) / 409 `EVENT_STATUS_FINAL`, `EVENT_STATUS_TRANSITION_INVALID`, `EVENT_NOT_STARTED` / 400 `EVENT_START_IN_PAST` |
 
@@ -117,13 +117,46 @@
 {"title":"Jazz Night","description":"Live jazz","venue":"Tashkent","startsAt":"2027-01-20T19:00:00+05:00","status":"PUBLISHED"}
 ```
 
+Поля афиши (все необязательные):
+
+| Поле | Правило | По умолчанию |
+|---|---|---|
+| `imageUrl` | путь на нашем сайте (`/images/events/x.webp`, не `//host`) или `https://...`; до 500 символов; `javascript:`, `data:`, `http:` — 400 | `null` |
+| `category` | `CLUB`, `CONCERT`, `OPEN_AIR`, `PARTY`, `FESTIVAL`, `STANDUP`, `JAZZ`, `OTHER` | `OTHER` |
+| `lineup` | имена артистов по порядку афиши, до 20, каждое до 100 символов (повтор убирается) | `[]` |
+| `ageLimit` | 0–21 | `null` (не указан) |
+| `city` | до 100 символов | `Tashkent` |
+| `tags` | до 10 меток по 30 символов, хранятся в нижнем регистре без повторов | `[]` |
+
+```json
+{"title":"Techno Night","venue":"Club","startsAt":"2027-01-20T23:00:00+05:00","status":"PUBLISHED","imageUrl":"/images/events/techno.webp","category":"CLUB","lineup":["DJ One","DJ Two"],"ageLimit":18,"city":"Tashkent","tags":["techno"]}
+```
+
+В `PUT` поля афиши тоже необязательны: не переданное (или `null`) поле **не меняется** — старый клиент, который
+только отменяет мероприятие, их не сотрёт. `imageUrl: ""` убирает картинку, `[]` очищает `lineup`/`tags`;
+`ageLimit` можно только изменить (`0` — без ограничения).
+
 Ответ:
 
 ```json
-{"id":1,"title":"Jazz Night Tashkent","description":"Live jazz evening with local bands","venue":"Turkiston Palace, Tashkent","startsAt":"2026-12-22T12:00:00Z","status":"PUBLISHED","createdAt":"2026-11-22T12:31:02.003148Z","updatedAt":"2026-11-22T12:31:02.003148Z"}
+{"id":1,"title":"Jazz Night Tashkent","description":"Live jazz evening with local bands","venue":"Turkiston Palace, Tashkent","startsAt":"2026-12-22T12:00:00Z","status":"PUBLISHED","imageUrl":null,"category":"OTHER","lineup":[],"ageLimit":null,"city":"Tashkent","tags":[],"createdAt":"2026-11-22T12:31:02.003148Z","updatedAt":"2026-11-22T12:31:02.003148Z"}
 ```
 
-Список: `{"items":[...],"page":0,"size":20,"totalElements":3,"totalPages":1}`.
+`lineup` и `tags` всегда массивы (возможно пустые), `imageUrl` и `ageLimit` могут быть `null`.
+
+Список: `{"items":[...],"page":0,"size":20,"totalElements":3,"totalPages":1}`. Фильтры (все необязательные,
+объединяются через И; правила видимости черновиков действуют поверх них):
+
+| Параметр | Что делает |
+|---|---|
+| `status` | точный статус |
+| `category` | один или несколько жанров: `category=CLUB,JAZZ` или `category=CLUB&category=JAZZ`; неизвестный — 400 `BAD_REQUEST` |
+| `from`, `to` | начало в диапазоне `[from, to)`, ISO-8601 (`2027-01-01T00:00:00Z`); `from` ≥ `to` — 400 `INVALID_DATE_RANGE` |
+| `city` | город без учёта регистра |
+| `q` | часть названия, площадки или имени артиста, без учёта регистра (до 100 символов; `%` и `_` — обычные символы) |
+| `upcoming=true` | только `PUBLISHED`, которые ещё не начались |
+
+Пример: `GET /api/events?upcoming=true&category=CLUB,PARTY&from=2027-01-01T00:00:00Z&to=2027-02-01T00:00:00Z&city=Tashkent&q=dj`.
 
 Статусы и переходы:
 
@@ -148,6 +181,7 @@
 |---|---|---|
 | POST | `/api/seats` | 201, список созданных мест (владелец мероприятия или `ADMIN`, в том числе в `DRAFT`) / 404 `EVENT_NOT_FOUND` (нет мероприятия или оно чужое) / 409 `SEAT_ALREADY_EXISTS`, `EVENT_NOT_OPEN`, `SEAT_LIMIT_REACHED` (больше 5000 мест у мероприятия) / 400 `DUPLICATE_SEAT_IN_REQUEST` |
 | GET | `/api/seats?eventId=1&availableOnly=true` | 200, все места мероприятия одним списком (не больше 5000 — предел мест у мероприятия) / 404 `EVENT_NOT_FOUND` (нет мероприятия; места `DRAFT` видят только его организатор и `ADMIN`) |
+| GET | `/api/seats/summary?eventIds=1,2,3` | 200, цены и свободные места до 100 мероприятий одним запросом (для карточек афиши); чужие `DRAFT` и несуществующие мероприятия просто не попадают в список / 400 `VALIDATION_FAILED` (больше 100 id, id ≤ 0) |
 | GET | `/api/seats/{id}` | 200 / 404 (то же правило для `DRAFT`) |
 | GET | `/api/seats/{id}/availability` | 200 / 404 |
 
@@ -162,6 +196,20 @@
 Доступность: `{"seatId":1,"eventId":1,"available":true,"status":"AVAILABLE"}`
 
 `status` — эффективный: просроченный hold показывается как `AVAILABLE`.
+
+Сводка для карточек (порядок — как в запросе; считается одним `GROUP BY` в seat-service, видимость проверяется
+одним запросом к event-service):
+
+```json
+[{"eventId":7,"minPriceMinor":20000000,"maxPriceMinor":30000000,"minAvailablePriceMinor":30000000,"currency":"UZS","totalSeats":2,"availableSeats":1},
+ {"eventId":8,"minPriceMinor":null,"maxPriceMinor":null,"minAvailablePriceMinor":null,"currency":null,"totalSeats":0,"availableSeats":0}]
+```
+
+- `minPriceMinor`/`maxPriceMinor` — по всем местам; `minAvailablePriceMinor` — самое дешёвое свободное место
+  («от ...»), `null` — свободных нет (sold out).
+- Цены и `currency` — `null`, если мест ещё нет или у мероприятия места в разных валютах (количества считаются всё равно).
+- `availableSeats` — свободные сейчас (просроченный hold считается свободным). Открыто ли мероприятие для брони,
+  говорит его `status` в event-service: у `CANCELLED`/`COMPLETED` свободные места не продаются.
 
 ## Bookings — `/api/bookings` (нужен токен; доступны только свои брони)
 
@@ -267,6 +315,7 @@ SHA-256 токена (`qr_token_hash`), поэтому дамп базы без 
 | identity | `POST /internal/auth/token` `{clientId, clientSecret}` → `{accessToken, expiresIn}` | booking, payment, seat, ticket |
 | identity | `GET /.well-known/jwks.json` — публичные ключи | gateway, все сервисы |
 | event | `GET /internal/events/{id}` → `{id, status, startsAt, organizerId}` (любой статус, `organizerId` = `null` у мероприятий администраторов) / 404 | seat, ticket, booking |
+| event | `GET /internal/events?ids=1,2,3` → `[{id, status, startsAt, organizerId}, ...]` (до 100 id, неизвестные пропускаются) | seat (сводка `/api/seats/summary`) |
 | event | `GET /internal/events/cancelled?since=<ISO>` → `[id, ...]` (отменённые с этого момента, до 1000) | booking |
 | seat | `POST /internal/seats/{id}/hold` `{holdToken, heldUntil}` | booking |
 | seat | `POST /internal/seats/{id}/sell` `{holdToken}` (409 `EVENT_NOT_BOOKABLE`, если мероприятие отменено/завершено) | booking |

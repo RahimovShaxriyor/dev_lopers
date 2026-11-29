@@ -5,6 +5,19 @@ Authorization: Bearer {{adminToken}}
 
 { "title": "", "venue": "Tashkent", "startsAt": "2020-01-01T10:00:00+05:00" }
 
+### Image URL that is not a /path or https:// (javascript:, data:, //host) -> 400 VALIDATION_FAILED, errors.imageUrl
+POST {{gateway}}/api/events
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{"title":"Bad image","venue":"Tashkent","startsAt":"2027-01-20T19:00:00+05:00","imageUrl":"javascript:alert(1)"}
+
+### Date range with from >= to -> 400 INVALID_DATE_RANGE
+GET {{gateway}}/api/events?from=2027-02-01T00:00:00Z&to=2027-01-01T00:00:00Z
+
+### Summary for an anonymous visitor: the draft (demo event 3) is left out (more than 100 ids -> 400 VALIDATION_FAILED)
+GET {{gateway}}/api/seats/summary?eventIds=1,2,3
+
 ### Unknown event -> 404 EVENT_NOT_FOUND
 GET {{gateway}}/api/events/999999999
 

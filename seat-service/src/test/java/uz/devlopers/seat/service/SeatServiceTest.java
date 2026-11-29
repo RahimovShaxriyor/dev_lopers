@@ -1,5 +1,6 @@
 package uz.devlopers.seat.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -29,6 +30,7 @@ import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.common.security.Roles;
 import uz.devlopers.seat.client.EventClient;
 import uz.devlopers.seat.dto.CreateSeatsRequest;
+import uz.devlopers.seat.dto.EventSeatSummary;
 import uz.devlopers.seat.dto.EventSummary;
 import uz.devlopers.seat.dto.HoldSeatRequest;
 import uz.devlopers.seat.dto.SeatItem;
@@ -122,5 +124,59 @@ class SeatServiceTest {
         seat.setCurrency("UZS");
         seat.setStatus(SeatStatus.AVAILABLE);
         return seat;
+    }
+
+    @Test
+    void summaryOfAnEventWithSeveralCurrenciesHasNoPricesButCountsAllSeats() {
+        when(eventClient.getEvents(any())).thenReturn(List.of(
+                new EventSummary(1L, "PUBLISHED", NOW.plusSeconds(3600), "organizer-1")));
+        when(seatRepository.summarize(any(), eq(NOW.minusSeconds(30)))).thenReturn(List.of(
+                row(1L, "UZS", 100L, 200L, 3L, 1L), row(1L, "USD", 5L, 5L, 2L, 2L)));
+
+        List<EventSeatSummary> summary = seatService.summarize(List.of(1L, 1L), null);
+
+        assertThat(summary).containsExactly(new EventSeatSummary(1L, null, null, null, null, 5, 3));
+    }
+
+    @Test
+    void summaryOfOnlyHiddenEventsDoesNotQueryTheSeats() {
+        when(eventClient.getEvents(any())).thenReturn(List.of(
+                new EventSummary(1L, "DRAFT", NOW.plusSeconds(3600), "organizer-1")));
+
+        assertThat(seatService.summarize(List.of(1L), null)).isEmpty();
+        verify(seatRepository, never()).summarize(any(), any());
+    }
+
+    private static SeatRepository.SeatSummaryRow row(Long eventId, String currency, Long min, Long max, Long total,
+                                                     Long available) {
+        return new SeatRepository.SeatSummaryRow() {
+            public Long getEventId() {
+                return eventId;
+            }
+
+            public String getCurrency() {
+                return currency;
+            }
+
+            public Long getMinPriceMinor() {
+                return min;
+            }
+
+            public Long getMaxPriceMinor() {
+                return max;
+            }
+
+            public Long getMinAvailablePriceMinor() {
+                return available > 0 ? min : null;
+            }
+
+            public Long getTotalSeats() {
+                return total;
+            }
+
+            public Long getAvailableSeats() {
+                return available;
+            }
+        };
     }
 }

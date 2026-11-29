@@ -1,6 +1,7 @@
 package uz.devlopers.seat.repository;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.domain.Limit;
@@ -22,6 +23,41 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     List<Seat> findByEventIdOrderByRowLabelAscSeatNumberAsc(Long eventId, Limit limit);
 
     long countByEventId(Long eventId);
+
+    /** One row per event and currency of the seats: prices and counts in one GROUP BY (see {@link SeatSummaryRow}). */
+    @Query("""
+            select s.eventId as eventId, s.currency as currency,
+                   min(s.priceMinor) as minPriceMinor, max(s.priceMinor) as maxPriceMinor,
+                   min(case when s.status = uz.devlopers.seat.entity.SeatStatus.AVAILABLE
+                                 or (s.status = uz.devlopers.seat.entity.SeatStatus.HELD and s.heldUntil < :expiredBefore)
+                            then s.priceMinor end) as minAvailablePriceMinor,
+                   count(s) as totalSeats,
+                   sum(case when s.status = uz.devlopers.seat.entity.SeatStatus.AVAILABLE
+                                 or (s.status = uz.devlopers.seat.entity.SeatStatus.HELD and s.heldUntil < :expiredBefore)
+                            then 1 else 0 end) as availableSeats
+            from Seat s
+            where s.eventId in :eventIds
+            group by s.eventId, s.currency
+            """)
+    List<SeatSummaryRow> summarize(@Param("eventIds") Collection<Long> eventIds,
+                                   @Param("expiredBefore") Instant expiredBefore);
+
+    /** A row of {@link #summarize}. */
+    interface SeatSummaryRow {
+        Long getEventId();
+
+        String getCurrency();
+
+        Long getMinPriceMinor();
+
+        Long getMaxPriceMinor();
+
+        Long getMinAvailablePriceMinor();
+
+        Long getTotalSeats();
+
+        Long getAvailableSeats();
+    }
 
     @Query("""
             select s from Seat s

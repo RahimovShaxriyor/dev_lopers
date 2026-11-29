@@ -4,9 +4,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Limit;
@@ -19,6 +22,7 @@ import uz.devlopers.common.exception.NotFoundException;
 import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.seat.client.EventClient;
 import uz.devlopers.seat.dto.CreateSeatsRequest;
+import uz.devlopers.seat.dto.EventSeatSummary;
 import uz.devlopers.seat.dto.EventSummary;
 import uz.devlopers.seat.dto.HoldSeatRequest;
 import uz.devlopers.seat.dto.SeatAvailabilityResponse;
@@ -29,6 +33,7 @@ import uz.devlopers.seat.entity.Seat;
 import uz.devlopers.seat.entity.SeatStatus;
 import uz.devlopers.seat.mapper.SeatMapper;
 import uz.devlopers.seat.repository.SeatRepository;
+import uz.devlopers.seat.repository.SeatRepository.SeatSummaryRow;
 
 @Service
 public class SeatService {
@@ -118,6 +123,43 @@ public class SeatService {
                 ? seatRepository.findAvailable(eventId, expiredBefore, limit)
                 : seatRepository.findByEventIdOrderByRowLabelAscSeatNumberAsc(eventId, limit);
         return seats.stream().map(seat -> seatMapper.toResponse(seat, expiredBefore)).toList();
+    }
+
+    /**
+     * Prices and free seats of several events at once (the cards of a poster page): one call to event-service for
+     * all of them and one GROUP BY over the seats. Events {@code viewer} may not see (another organizer's DRAFT) and
+     * unknown ids are left out of the answer, never reported as an error. The order follows {@code eventIds}.
+     * Not @Transactional: the event-service call must not hold a DB connection.
+     */
+    public List<EventSeatSummary> summarize(List<Long> eventIds, CurrentUser viewer) {
+        Set<Long> requested = new LinkedHashSet<>(eventIds);
+        Set<Long> visible = new HashSet<>();
+        for (EventSummary event : eventClient.getEvents(requested)) {
+            if (viewer == null ? event.isVisibleTo(null, false) : event.isVisibleTo(viewer.id(), viewer.isAdmin())) {
+                visible.add(event.id());
+            }
+        }
+        if (visible.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, List<SeatSummaryRow>> rows = seatRepository.summarize(visible, expiredBefore()).stream()
+                .collect(Collectors.groupingBy(SeatSummaryRow::getEventId));
+        return requested.stream()
+                .filter(visible::contains)
+                .map(id -> toSummary(id, rows.getOrDefault(id, List.of())))
+                .toList();
+    }
+
+    /** No rows = no seats yet; several rows = several currencies (prices cannot be compared, counts still add up). */
+    private static EventSeatSummary toSummary(Long eventId, List<SeatSummaryRow> rows) {
+        long total = rows.stream().mapToLong(SeatSummaryRow::getTotalSeats).sum();
+        long available = rows.stream().mapToLong(SeatSummaryRow::getAvailableSeats).sum();
+        if (rows.size() != 1) {
+            return new EventSeatSummary(eventId, null, null, null, null, total, available);
+        }
+        SeatSummaryRow row = rows.get(0);
+        return new EventSeatSummary(eventId, row.getMinPriceMinor(), row.getMaxPriceMinor(),
+                row.getMinAvailablePriceMinor(), row.getCurrency(), total, available);
     }
 
     public SeatResponse getSeat(Long seatId, CurrentUser viewer) {

@@ -3,7 +3,9 @@ package uz.devlopers.event.service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
@@ -17,14 +19,18 @@ import uz.devlopers.common.exception.ConflictException;
 import uz.devlopers.common.exception.NotFoundException;
 import uz.devlopers.common.security.CurrentUser;
 import uz.devlopers.event.dto.CreateEventRequest;
+import uz.devlopers.event.dto.EventFields;
+import uz.devlopers.event.dto.EventFilter;
 import uz.devlopers.event.dto.EventResponse;
 import uz.devlopers.event.dto.InternalEventResponse;
 import uz.devlopers.event.dto.PageResponse;
 import uz.devlopers.event.dto.UpdateEventRequest;
 import uz.devlopers.event.entity.Event;
+import uz.devlopers.event.entity.EventCategory;
 import uz.devlopers.event.entity.EventStatus;
 import uz.devlopers.event.mapper.EventMapper;
 import uz.devlopers.event.repository.EventRepository;
+import uz.devlopers.event.repository.EventSpecifications;
 
 /**
  * Events and their life cycle (see {@link EventStatus}). Access rules:
@@ -66,35 +72,31 @@ public class EventService {
         event.setVenue(request.venue().trim());
         event.setStartsAt(request.startsAt().toInstant());
         event.setStatus(status);
+        event.setImageUrl(request.imageUrl());
+        event.setCategory(request.category() != null ? request.category() : EventCategory.OTHER);
+        event.setLineup(names(request.lineup()));
+        event.setAgeLimit(ageLimit(request.ageLimit()));
+        event.setCity(request.city() != null ? request.city().trim() : EventFields.DEFAULT_CITY);
+        event.setTags(tags(request.tags()));
         event.setOrganizerId(creator.id());
         event.setCreatedAt(now);
         event.setUpdatedAt(now);
         return eventMapper.toResponse(eventRepository.save(event));
     }
 
+    /**
+     * One page of the events {@code viewer} may see that match {@code filter}, nearest start first. 400
+     * {@code INVALID_DATE_RANGE} when {@code from} is not before {@code to}.
+     */
     @Transactional(readOnly = true)
-    public PageResponse<EventResponse> list(EventStatus status, int page, int size, CurrentUser viewer) {
+    public PageResponse<EventResponse> list(EventFilter filter, int page, int size, CurrentUser viewer) {
+        if (filter.from() != null && filter.to() != null && !filter.from().isBefore(filter.to())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_DATE_RANGE", "from must be before to");
+        }
         PageRequest pageRequest = PageRequest.of(page, size, Sort.by("startsAt").ascending().and(Sort.by("id")));
-        return PageResponse.of(findVisible(status, pageRequest, viewer), eventMapper::toResponse);
-    }
-
-    private Page<Event> findVisible(EventStatus status, PageRequest pageRequest, CurrentUser viewer) {
-        if (viewer != null && viewer.isAdmin()) {
-            return status == null
-                    ? eventRepository.findAll(pageRequest)
-                    : eventRepository.findByStatus(status, pageRequest);
-        }
-        if (status == EventStatus.DRAFT) {
-            return viewer == null
-                    ? Page.empty(pageRequest)
-                    : eventRepository.findByStatusAndOrganizerId(EventStatus.DRAFT, viewer.id(), pageRequest);
-        }
-        if (status != null) {
-            return eventRepository.findByStatus(status, pageRequest);
-        }
-        return viewer == null
-                ? eventRepository.findByStatusNot(EventStatus.DRAFT, pageRequest)
-                : eventRepository.findVisibleTo(viewer.id(), pageRequest);
+        Page<Event> events = eventRepository.findAll(EventSpecifications.matching(filter, viewer, clock.instant()),
+                pageRequest);
+        return PageResponse.of(events, eventMapper::toResponse);
     }
 
     @Transactional(readOnly = true)
@@ -110,6 +112,12 @@ public class EventService {
     @Transactional(readOnly = true)
     public InternalEventResponse getInternal(Long id) {
         return eventMapper.toInternal(findEvent(id));
+    }
+
+    /** For other services (service token): the events with these ids that exist, in any status, with the owner. */
+    @Transactional(readOnly = true)
+    public List<InternalEventResponse> getInternal(Collection<Long> ids) {
+        return eventRepository.findAllById(ids).stream().map(eventMapper::toInternal).toList();
     }
 
     /**
@@ -166,6 +174,7 @@ public class EventService {
         event.setVenue(request.venue().trim());
         event.setStartsAt(startsAt);
         event.setStatus(target);
+        applyPosterFields(event, request);
         event.setUpdatedAt(now);
         return eventMapper.toResponse(eventRepository.saveAndFlush(event));
     }
@@ -174,6 +183,42 @@ public class EventService {
     public int completeStartedEvents() {
         Instant now = clock.instant();
         return eventRepository.completeStartedBefore(now.minus(completeAfterStart), now);
+    }
+
+    /** Poster fields of a PUT: a {@code null} keeps the current value (see {@link UpdateEventRequest}). */
+    private static void applyPosterFields(Event event, UpdateEventRequest request) {
+        if (request.imageUrl() != null) {
+            event.setImageUrl(request.imageUrl().isEmpty() ? null : request.imageUrl());
+        }
+        if (request.category() != null) {
+            event.setCategory(request.category());
+        }
+        if (request.lineup() != null) {
+            event.setLineup(names(request.lineup()));
+        }
+        if (request.ageLimit() != null) {
+            event.setAgeLimit(ageLimit(request.ageLimit()));
+        }
+        if (request.city() != null) {
+            event.setCity(request.city().trim());
+        }
+        if (request.tags() != null) {
+            event.setTags(tags(request.tags()));
+        }
+    }
+
+    /** Trimmed artist names in the given order; a name listed twice is kept once. */
+    private static List<String> names(List<String> names) {
+        return names == null ? List.of() : names.stream().map(String::trim).distinct().toList();
+    }
+
+    /** Trimmed lower-case labels; a label listed twice is kept once. */
+    private static List<String> tags(List<String> tags) {
+        return tags == null ? List.of() : tags.stream().map(tag -> tag.trim().toLowerCase(Locale.ROOT)).distinct().toList();
+    }
+
+    private static Short ageLimit(Integer ageLimit) {
+        return ageLimit == null ? null : ageLimit.shortValue();
     }
 
     private static boolean canManage(Event event, CurrentUser user) {
