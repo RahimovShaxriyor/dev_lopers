@@ -11,7 +11,7 @@ COPY . .
 RUN npm run lint && npm test && npm run build
 
 # ---- runtime: unprivileged nginx serving the static files ----
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 # the image turns /etc/nginx/templates/*.template into conf.d/*.conf at start (envsubst)
 ENV API_UPSTREAM=api-gateway:8080 \
     DNS_RESOLVER=127.0.0.11
