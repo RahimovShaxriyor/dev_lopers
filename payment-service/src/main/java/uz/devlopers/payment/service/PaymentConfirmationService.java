@@ -104,10 +104,11 @@ public class PaymentConfirmationService {
             }
             Payment current = reload(id);
             if (current.getStatus() == PaymentStatus.FAILED
+                    && (current.isNeedsAttention() || current.getNextRetryAt() != null)) {
+                releaseBeforeLateChargeRefund(current); // before the switch: REFUND_PENDING is never released
+            }
+            if (current.getStatus() == PaymentStatus.FAILED
                     && paymentRepository.markLateChargeRefundPending(id, result.providerReference(), now) == 1) {
-                if (current.isNeedsAttention() || current.getNextRetryAt() != null) {
-                    releaseBeforeLateChargeRefund(current);
-                }
                 log.error("Payment {} was given up as FAILED but the provider charged it ({}): refunding",
                         id, result.providerReference());
                 return refund(reload(id));
@@ -196,7 +197,6 @@ public class PaymentConfirmationService {
         return reload(id);
     }
 
-    /** FAILED payment: unbind it from the booking so the booking can be paid again, cancelled or expire. */
     /**
      * The booking release of the FAILED payment was still due (or given up), but the payment now leaves FAILED, so
      * the job will not release it any more: one more try now; if booking-service still refuses, a person must do it.
@@ -211,11 +211,13 @@ public class PaymentConfirmationService {
             if (!failed.isNeedsAttention()) { // a release given up before was counted then
                 NEEDS_ATTENTION.increment();
             }
-            log.error("NEEDS_ATTENTION payment={} booking={} status=FAILED reason=BOOKING_RELEASE_UNFINISHED ({}),"
-                    + " the late charge is refunded", failed.getId(), failed.getBookingId(), e.getCode());
+            log.error("NEEDS_ATTENTION payment={} booking={} status=FAILED reason=BOOKING_RELEASE_UNFINISHED ({},"
+                    + " payment failed with {}), the late charge is refunded", failed.getId(), failed.getBookingId(),
+                    e.getCode(), failed.getFailureReason());
         }
     }
 
+    /** FAILED payment: unbind it from the booking so the booking can be paid again, cancelled or expire. */
     public Payment releaseBooking(Payment payment) {
         Long id = payment.getId();
         try {

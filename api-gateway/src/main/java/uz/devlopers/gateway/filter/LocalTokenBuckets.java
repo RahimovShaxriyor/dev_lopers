@@ -1,9 +1,9 @@
 package uz.devlopers.gateway.filter;
 
-import java.time.Clock;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 /**
  * In-memory token buckets, used for /api/auth/** only while Redis is down (see {@link RateLimits}). The limit is
@@ -22,19 +22,21 @@ class LocalTokenBuckets {
 
     private final double replenishPerSecond;
     private final double capacity;
-    private final Clock clock;
+    /** Monotonic milliseconds (not the wall clock: it can step back, and the buckets would stop refilling). */
+    private final LongSupplier millis;
     private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
-    private final AtomicLong lastSweep = new AtomicLong(0);
+    private final AtomicLong lastSweep;
 
-    LocalTokenBuckets(RateLimitProperties.Limit limit, Clock clock) {
+    LocalTokenBuckets(RateLimitProperties.Limit limit, LongSupplier monotonicMillis) {
         this.replenishPerSecond = limit.replenishRate();
         this.capacity = limit.burstCapacity();
-        this.clock = clock;
+        this.millis = monotonicMillis;
+        this.lastSweep = new AtomicLong(monotonicMillis.getAsLong() - SWEEP_INTERVAL_MILLIS);
     }
 
     /** Takes one token for the key; false = over the limit. */
     boolean tryAcquire(String key) {
-        long now = clock.millis();
+        long now = millis.getAsLong();
         String bucketKey = key;
         if (buckets.size() >= MAX_KEYS && !buckets.containsKey(key)) {
             long last = lastSweep.get();

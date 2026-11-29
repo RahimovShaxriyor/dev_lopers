@@ -1,7 +1,6 @@
 package uz.devlopers.gateway.filter;
 
 import java.net.InetSocketAddress;
-import java.time.Clock;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,7 +45,7 @@ public class RateLimits implements DisposableBean {
     public RateLimits(RedisRateLimiter rateLimiter, RateLimitProperties properties, ProblemResponses problems) {
         this.rateLimiter = rateLimiter;
         this.problems = problems;
-        this.authFallback = new LocalTokenBuckets(properties.auth(), Clock.systemUTC());
+        this.authFallback = new LocalTokenBuckets(properties.auth(), () -> System.nanoTime() / 1_000_000);
         if (!rateLimiter.isIncludeHeaders()) {
             // the Redis failure is recognised by the "remaining" header; without it /api/auth/** would be unlimited
             throw new IllegalStateException("RedisRateLimiter headers must stay on (include-headers=true): "

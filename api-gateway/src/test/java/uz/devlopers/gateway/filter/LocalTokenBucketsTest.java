@@ -2,35 +2,17 @@ package uz.devlopers.gateway.filter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 
 class LocalTokenBucketsTest {
 
     private final AtomicLong millis = new AtomicLong(Instant.parse("2026-11-28T10:00:00Z").toEpochMilli());
-    private final Clock clock = new Clock() {
-        @Override
-        public ZoneOffset getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(java.time.ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return Instant.ofEpochMilli(millis.get());
-        }
-    };
 
     @Test
     void burstThenRefillPerKey() {
-        LocalTokenBuckets buckets = new LocalTokenBuckets(new RateLimitProperties.Limit(2, 3), clock);
+        LocalTokenBuckets buckets = new LocalTokenBuckets(new RateLimitProperties.Limit(2, 3), millis::get);
         assertThat(buckets.tryAcquire("1.1.1.1")).isTrue();
         assertThat(buckets.tryAcquire("1.1.1.1")).isTrue();
         assertThat(buckets.tryAcquire("1.1.1.1")).isTrue();
@@ -44,7 +26,7 @@ class LocalTokenBucketsTest {
 
     @Test
     void floodingTheMapNeitherGrowsItNorResetsAnExistingBucket() {
-        LocalTokenBuckets buckets = new LocalTokenBuckets(new RateLimitProperties.Limit(1, 1), clock);
+        LocalTokenBuckets buckets = new LocalTokenBuckets(new RateLimitProperties.Limit(1, 1), millis::get);
         assertThat(buckets.tryAcquire("attacker")).isTrue();
         assertThat(buckets.tryAcquire("attacker")).isFalse();
         for (int i = 0; i < LocalTokenBuckets.MAX_KEYS + 10; i++) {
@@ -58,7 +40,7 @@ class LocalTokenBucketsTest {
     @Test
     void idleBucketsAreSweptAtMostOncePerInterval() {
         // 10 tokens per second, capacity 1: a used bucket is full again after 100 ms
-        LocalTokenBuckets buckets = new LocalTokenBuckets(new RateLimitProperties.Limit(10, 1), clock);
+        LocalTokenBuckets buckets = new LocalTokenBuckets(new RateLimitProperties.Limit(10, 1), millis::get);
         for (int i = 0; i < LocalTokenBuckets.MAX_KEYS; i++) {
             buckets.tryAcquire("key-" + i);
         }

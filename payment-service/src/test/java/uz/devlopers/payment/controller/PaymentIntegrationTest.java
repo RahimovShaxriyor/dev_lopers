@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
@@ -22,6 +21,7 @@ import static uz.devlopers.common.security.TestJwts.service;
 import static uz.devlopers.common.security.TestJwts.user;
 
 import com.jayway.jsonpath.JsonPath;
+import io.micrometer.core.instrument.Metrics;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -336,7 +336,29 @@ class PaymentIntegrationTest {
                 PaymentProvider.ChargeResult.success("mock_late"));
 
         assertThat(result.getStatus()).isEqualTo(PaymentStatus.REFUNDED);
-        verify(bookingClient, atLeast(2)).releasePayment(bookingId, paymentId); // released before the refund
+        InOrder order = inOrder(bookingClient, paymentProvider);
+        order.verify(bookingClient, times(2)).releasePayment(bookingId, paymentId); // the failed try, then this one
+        order.verify(paymentProvider).refund("mock_late", 15_000_000L, "UZS", PaymentProvider.refundKey(paymentId));
+    }
+
+    @Test
+    void lateChargeIsRefundedEvenIfTheBookingStillCannotBeReleased() throws Exception {
+        doThrow(new IllegalStateException("connection refused"))
+                .when(paymentProvider).charge(anyLong(), anyString(), anyString(), anyString());
+        doThrow(new ServiceUnavailableException("BOOKING_SERVICE_UNAVAILABLE", "down"))
+                .when(bookingClient).releasePayment(eq(bookingId), anyLong());
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success");
+        long paymentId = paymentIdForBooking();
+        jdbcTemplate.update("update payments set created_at = created_at - interval '11 minutes' where id = ?",
+                paymentId);
+        runRecoveryJob();
+        double alertsBefore = Metrics.globalRegistry.counter("payments.needs_attention").count();
+
+        Payment result = paymentConfirmationService.applyChargeResult(payment(paymentId),
+                PaymentProvider.ChargeResult.success("mock_late"));
+
+        assertThat(result.getStatus()).isEqualTo(PaymentStatus.REFUNDED); // the money goes back first of all
+        assertThat(Metrics.globalRegistry.counter("payments.needs_attention").count()).isEqualTo(alertsBefore + 1);
     }
 
     @Test

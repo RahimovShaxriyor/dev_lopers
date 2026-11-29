@@ -87,9 +87,9 @@ async function findEventWithFreeSeats() {
  * otherwise): with E2E_ALLOW_ADMIN_RESET=1 (CI only) change it and change it back, so the value in .env keeps working.
  */
 async function adminAccessToken(email, password) {
-  // the administrator is refused (stale password in .env, blocked): the caller may fall back; other errors fail the run
+  // the administrator is refused (stale password in .env, blocked, locked): the caller may fall back; other errors fail the run
   const tokens = await api('/auth/login', { method: 'POST', body: { email, password } }).catch((error) => {
-    throw Object.assign(error, { adminLogin: /^POST \/auth\/login: HTTP (401|403) /.test(error.message) });
+    throw Object.assign(error, { adminLogin: /^POST \/auth\/login: HTTP (401|403|429) /.test(error.message) });
   });
   if (!tokens.mustChangePassword) {
     return tokens.accessToken;
