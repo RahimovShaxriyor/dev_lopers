@@ -48,6 +48,15 @@ server {
         try_files $uri =404;
     }
 
+    # Event photos (public/images/events): no hash in the name, a replaced photo keeps its name - a week in the
+    # browser, then revalidated (ETag). A missing photo is a 404, not index.html, and is not cached (no "always":
+    # Cache-Control goes only with 200/304, so a photo deployed later shows up at once).
+    location /images/ {
+        add_header Cache-Control "public, max-age=604800";
+        include /etc/nginx/snippets/security-headers.conf;
+        try_files $uri =404;
+    }
+
     location = /healthz {
         include /etc/nginx/snippets/security-headers.conf;
         access_log off;

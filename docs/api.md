@@ -129,7 +129,7 @@
 | `tags` | до 10 меток по 30 символов; повтор (в любом регистре) убирается, остаётся первое написание | `[]` |
 
 ```json
-{"title":"Techno Night","venue":"Club","startsAt":"2027-01-20T23:00:00+05:00","status":"PUBLISHED","imageUrl":"/images/events/techno.webp","category":"CLUB","lineup":["DJ One","DJ Two"],"ageLimit":18,"city":"Tashkent","tags":["techno"]}
+{"title":"Techno Night","venue":"Club","startsAt":"2027-01-20T23:00:00+05:00","status":"PUBLISHED","imageUrl":"/images/events/techno-green-lasers-card.webp","category":"CLUB","lineup":["DJ One","DJ Two"],"ageLimit":18,"city":"Tashkent","tags":["techno"]}
 ```
 
 В `PUT` поля афиши тоже необязательны: не переданное (или `null`) поле **не меняется** — старый клиент, который
@@ -139,10 +139,13 @@
 Ответ:
 
 ```json
-{"id":1,"title":"Jazz Night Tashkent","description":"Live jazz evening with local bands","venue":"Turkiston Palace, Tashkent","startsAt":"2026-12-22T12:00:00Z","status":"PUBLISHED","imageUrl":null,"category":"OTHER","lineup":[],"ageLimit":null,"city":"Tashkent","tags":[],"createdAt":"2026-11-22T12:31:02.003148Z","updatedAt":"2026-11-22T12:31:02.003148Z"}
+{"id":1,"title":"Jazz Night Tashkent","description":"Вечер живого джаза в большом зале...","venue":"Дворец искусств «Туркистон»","startsAt":"2026-12-24T14:30:00Z","status":"PUBLISHED","imageUrl":"/images/events/jazz-quartet-stage-card.webp","category":"JAZZ","lineup":["Tashkent Jazz Quartet","Silk Road Big Band"],"ageLimit":12,"city":"Tashkent","tags":["jazz","live","demo"],"createdAt":"2026-11-22T12:31:02.003148Z","updatedAt":"2026-11-22T12:31:02.003148Z"}
 ```
 
 `lineup` и `tags` всегда массивы (возможно пустые), `imageUrl` и `ageLimit` могут быть `null`.
+Фото с нашего сайта хранятся как путь к карточке `/images/events/<slug>-card.webp`; обложка (`-cover.webp`),
+малая карточка (`-sm.webp`) и заглушка (`-blur.webp`) лежат рядом с тем же slug — сайт будет брать их по этому
+соглашению с этапа афиши (пока UI фото не показывает; `frontend/README.md`, «Event images»).
 
 Список: `{"items":[...],"page":0,"size":20,"totalElements":3,"totalPages":1}`. Фильтры (все необязательные,
 объединяются через И; правила видимости черновиков действуют поверх них):

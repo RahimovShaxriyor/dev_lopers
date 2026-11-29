@@ -116,7 +116,7 @@ docker compose up -d --build --wait
 | `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET`, `SEAT_SERVICE_CLIENT_SECRET`, `TICKET_SERVICE_CLIENT_SECRET` | Учётные данные сервисов для межсервисных вызовов (32+ символа, не `change-me`, иначе сервис не стартует) |
 | `QR_TOKEN_SECRET` | Ключ QR-токенов билетов (HMAC, 32+ символа); смена ключа делает все выданные QR недействительными |
 | `IDENTITY_ADMIN_EMAIL`, `IDENTITY_ADMIN_PASSWORD` | Первый администратор (пароль: политика паролей, не частый, не `change-me`; сменить при первом входе) |
-| `SPRING_PROFILES_ACTIVE` | `dev` — демо-данные; `prod` — production-настройки и проверки (см. «Production») |
+| `SPRING_PROFILES_ACTIVE` | `dev` — демо-данные (афиша из 30 событий — 29 опубликованных и 1 черновик, пометка `demo`; пересоздаётся при каждом старте: даты сдвигаются на период от следующей недели до ~9 недель вперёд, правки демо-событий сбрасываются, отменённые остаются отменёнными); `prod` — production-настройки и проверки (см. «Production») |
 | `CHIPTA_DOMAIN`, `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT` | Домен и порты HTTPS (только профиль compose `tls`) |
 | `WEB_HOST_PORT` | Порт веб-сайта (по умолчанию 3000) |
 | `GATEWAY_HOST_PORT` | Порт gateway на хосте (по умолчанию 8080, только `127.0.0.1`) |

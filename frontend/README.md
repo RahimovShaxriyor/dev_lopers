@@ -70,14 +70,30 @@ npm run e2e         # real browser against the running system (needs `docker com
   `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`. One definition
   (`nginx/security-headers.conf`) included in every location, `/assets` too; HSTS comes from Caddy (profile `tls`).
 - **Image build** runs `npm run lint && npm test` before `npm run build`.
-- **Caching:** `/assets/*` (hashed names) for a year; `index.html` is never cached.
+- **Caching:** `/assets/*` (hashed names) for a year; `/images/*` (event photos, names without a hash) for a week,
+  then revalidated; a missing image is a 404, not `index.html`; `index.html` is never cached.
 - **Visitor address.** nginx overwrites `X-Forwarded-For` with the visitor's address. The gateway trusts exactly
   one proxy (`RATE_LIMIT_TRUSTED_PROXIES=1`), so rate limits are per visitor, not per nginx.
+
+### Event images (`public/images/events/`)
+
+Every photo is a set of four WebP files with one **slug**: `<slug>-card.webp` (4:5, 800x1000, the list card),
+`<slug>-cover.webp` (16:9, 1920x1080, hero of the event page), `<slug>-sm.webp` (4:5, 400x500, phones / `srcset`),
+`<slug>-blur.webp` (20x25, tiny low-res placeholder - stretch it with a CSS blur filter). The API stores only the card path
+(`imageUrl: "/images/events/<slug>-card.webp"`); the other three are to be derived by replacing `-card.webp`,
+and an `imageUrl` with another name on our site used as is for every size (the UI does not show photos yet -
+poster stage). The API also accepts `https://` image
+URLs, but the site's CSP (`img-src 'self' data: blob:`) blocks other hosts: such an image is not shown until its
+host is added to `img-src` in `nginx/security-headers.conf`.
+New photo: `scripts/convert-event-image.sh <photo> <slug> [focusY]` (cwebp + sips, nothing added to
+`package.json`), then a line in `public/images/events/CREDITS.md` (author, source, license). The demo photos are
+free Unsplash License stock photos.
 
 ### Not in this version (backend stage 4)
 
 These need backend support first:
-- event categories, cities and images (the site uses generated artwork);
+- showing event categories, cities and photos on the site (the API and the photos are there, the UI uses
+  generated artwork until the poster stage);
 - an idempotency key for creating bookings: if the answer is lost (timeout), the seat may stay held until the
   hold expires;
 - real payment providers.
