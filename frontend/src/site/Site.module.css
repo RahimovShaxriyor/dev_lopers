@@ -47,7 +47,11 @@
   align-items: center;
   gap: 16px;
   padding: 16px var(--pad);
-  background: linear-gradient(180deg, rgb(13 7 22 / 0.85), transparent);
+  /* Solid enough that page content scrolling under it never shows through the logo and links. */
+  background: rgb(13 7 22 / 0.78);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  border-bottom: 1px solid rgb(255 255 255 / 0.06);
 }
 
 .logo {
