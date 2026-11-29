@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { useParams } from 'react-router';
-import { api } from '../../api/endpoints';
+import { api, SEAT_SUMMARY_MAX_EVENTS } from '../../api/endpoints';
 import { useAsync } from './useAsync';
 
 /** Event id from the route (/events/:eventId). NaN for an invalid id: the API then answers 404/400. */
@@ -21,5 +21,13 @@ export function useEvent(eventId: number) {
 
 export function useSeats(eventId: number) {
   const loader = useCallback(() => api.seats(eventId), [eventId]);
+  return useAsync(loader);
+}
+
+/** Prices and free seats of the given events in one call (the first SEAT_SUMMARY_MAX_EVENTS ids). */
+export function useSeatSummaries(eventIds: readonly number[]) {
+  // a string key: a new array with the same ids does not load again
+  const key = eventIds.slice(0, SEAT_SUMMARY_MAX_EVENTS).join(',');
+  const loader = useCallback(() => api.seatSummary(key ? key.split(',').map(Number) : []), [key]);
   return useAsync(loader);
 }

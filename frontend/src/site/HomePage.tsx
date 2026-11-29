@@ -1,14 +1,15 @@
-import { m, useReducedMotion, useScroll, useTransform } from 'motion/react';
-import { useMemo, useRef, useState } from 'react';
+import { m, useReducedMotion } from 'motion/react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import type { EventDto } from '../api/types';
-import { dateParts, formatTime } from '../shared/domain/format';
+import type { EventDto, SeatSummaryDto } from '../api/types';
+import { cardFacts, categoryOf, eventImages } from '../shared/domain/afisha';
+import { dateParts, formatMoney, formatTime } from '../shared/domain/format';
 import { paletteFor } from '../shared/domain/palette';
 import { filterEvents, upcomingEvents } from '../shared/domain/search';
-import { useEvents } from '../shared/hooks/useApiData';
+import { useEvents, useSeatSummaries } from '../shared/hooks/useApiData';
 import { useDocumentTitle } from '../shared/hooks/usePageChrome';
 import { useI18n } from '../shared/i18n/context';
-import { Poster } from '../shared/ui/Poster';
+import { EventImage } from '../shared/ui/EventImage';
 import { Hero } from './Hero';
 import { paths } from './paths';
 import styles from './Site.module.css';
@@ -22,6 +23,13 @@ export function HomePage() {
 
   const all = useMemo(() => (events.status === 'success' ? filterEvents(upcomingEvents(events.data), '') : []), [events]);
   const results = useMemo(() => filterEvents(all, text), [all, text]);
+  // one call for all cards (not per search keystroke); while it loads or after an error the cards show no price/badges
+  const allIds = useMemo(() => all.map((event) => event.id), [all]);
+  const summaries = useSeatSummaries(allIds);
+  const summaryById = useMemo(
+    () => new Map(summaries.status === 'success' ? summaries.data.map((summary) => [summary.eventId, summary]) : []),
+    [summaries],
+  );
 
   return (
     <>
@@ -63,7 +71,7 @@ export function HomePage() {
           ) : (
             <ul className={styles.deck}>
               {results.map((event) => (
-                <DepthCard key={event.id} event={event} />
+                <EventCard key={event.id} event={event} summary={summaryById.get(event.id)} />
               ))}
             </ul>
           )}
@@ -92,41 +100,70 @@ export function HomePage() {
   );
 }
 
-/** Cards tilt back and grow as they come into view: they seem to rise out of the page. */
-function DepthCard({ event }: { event: EventDto }) {
-  const { locale } = useI18n();
-  const ref = useRef<HTMLLIElement>(null);
+/** The grid is one column on phones (≤767px), otherwise columns of about 300-400px. */
+const CARD_SIZES = '(max-width: 767px) 100vw, 400px';
+
+/** A photo card: fades in once when it comes into view (no movement; nothing with reduced motion). */
+function EventCard({ event, summary }: { event: EventDto; summary: SeatSummaryDto | undefined }) {
+  const { t, locale } = useI18n();
   const reducedMotion = useReducedMotion();
-  const { scrollYProgress } = useScroll({ target: ref, offset: ['start end', 'center center'] });
-  const rotateX = useTransform(scrollYProgress, [0, 1], [18, 0]);
-  const scale = useTransform(scrollYProgress, [0, 1], [0.88, 1]);
-  const opacity = useTransform(scrollYProgress, [0, 0.6], [0.3, 1]);
   const { day, month } = dateParts(event.startsAt, locale);
   const palette = paletteFor(event.id);
+  const images = eventImages(event.imageUrl);
+  const category = categoryOf(event.category);
+  const facts = cardFacts(event.ageLimit, summary);
+  const place = event.city ? `${event.venue} · ${event.city}` : event.venue;
 
   return (
     <m.li
-      ref={ref}
       className={styles.depthCard}
-      style={
-        reducedMotion
-          ? { ['--accent' as string]: palette[0] }
-          : { rotateX, scale, opacity, ['--accent' as string]: palette[0] }
-      }
+      style={{ ['--accent' as string]: palette[0] }}
+      {...(reducedMotion
+        ? {}
+        : {
+            initial: { opacity: 0 },
+            whileInView: { opacity: 1 },
+            viewport: { once: true, amount: 0.15 },
+            transition: { duration: 0.5 },
+          })}
     >
-      <Poster seed={event.id} palette={palette} className={styles.depthPoster} />
+      <EventImage
+        seed={event.id}
+        palette={palette}
+        src={images?.card ?? null}
+        {...(images?.small ? { srcSet: `${images.small} 400w, ${images.card} 800w`, sizes: CARD_SIZES } : {})}
+        className={styles.depthPoster}
+      />
       <div className={styles.depthShade} aria-hidden="true" />
+      {(facts.adult || facts.availability) && (
+        <div className={styles.cardBadges}>
+          {facts.adult && <span className={styles.cardBadge}>18+</span>}
+          {facts.availability === 'FEW' && <span className={styles.cardBadge}>{t('badge.fewSeats')}</span>}
+          {facts.availability === 'SOLD_OUT' && (
+            <span className={`${styles.cardBadge} ${styles.cardBadgeMuted}`}>{t('badge.soldOut')}</span>
+          )}
+        </div>
+      )}
       <div className={styles.depthBody}>
-        <span className={styles.depthDate}>
-          {day} {month} · {formatTime(event.startsAt, locale)}
-        </span>
+        <div className={styles.cardChips}>
+          <span className={styles.depthDate}>
+            {day} {month} · {formatTime(event.startsAt, locale)}
+          </span>
+          {category && <span className={styles.cardCategory}>{t(`category.${category}`)}</span>}
+        </div>
         <h3 className={styles.depthTitle}>
           <Link to={paths.event(event.id)} className={styles.coverLink}>
             {event.title}
           </Link>
         </h3>
-        <p className={styles.depthMeta}>{event.venue}</p>
+        <p className={styles.depthMeta}>{place}</p>
+        {facts.priceMinor !== null && (
+          <p className={styles.cardPrice}>
+            {t('event.from', { price: formatMoney(facts.priceMinor, locale, facts.currency) })}
+          </p>
+        )}
       </div>
     </m.li>
   );
 }
+
