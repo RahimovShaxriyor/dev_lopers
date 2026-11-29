@@ -243,6 +243,7 @@
 .heroPoster {
   width: 100%;
   height: 100%;
+  object-fit: cover;
 }
 
 .heroScene {
@@ -321,7 +322,8 @@
 /* ---------- sections ---------- */
 .section {
   padding: clamp(64px, 9vw, 128px) var(--pad);
-  scroll-margin-top: 60px;
+  /* after a jump to #events the title sits 112px from the top, below the fixed header (~80px) */
+  scroll-margin-top: max(0px, calc(112px - clamp(64px, 9vw, 128px)));
 }
 
 .sectionTitle {
@@ -379,15 +381,13 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 28px;
-  perspective: 1200px;
 }
 
 .depthCard {
   position: relative;
-  aspect-ratio: 3 / 4;
+  aspect-ratio: 4 / 5;
   border-radius: 28px;
   overflow: hidden;
-  transform-origin: center bottom;
   box-shadow: 0 40px 80px -40px color-mix(in oklab, var(--accent) 70%, transparent);
 }
 
@@ -396,7 +396,49 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  object-fit: cover;
   transition: transform 0.8s var(--ease);
+}
+
+.cardBadges {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.cardBadge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.8rem;
+}
+
+.cardBadgeMuted {
+  background: rgb(0 0 0 / 0.7);
+}
+
+.cardChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cardCategory {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.35);
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.cardPrice {
+  font-weight: 700;
 }
 
 .depthCard:hover .depthPoster,
@@ -626,6 +668,22 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin: 8px 0 0;
+}
+
+.lineup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 24px;
+  padding: 0;
+  list-style: none;
+}
+
+.lineup li {
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.06);
+  font-weight: 600;
 }
 
 .facts div {
@@ -1256,9 +1314,6 @@ button.seat[data-state='free']:hover {
   }
   .deck {
     grid-template-columns: 1fr;
-  }
-  .depthCard {
-    aspect-ratio: 4 / 5;
   }
   .facts {
     grid-template-columns: 1fr;
