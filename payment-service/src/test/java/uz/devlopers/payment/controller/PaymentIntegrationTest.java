@@ -486,6 +486,25 @@ class PaymentIntegrationTest {
     }
 
     @Test
+    void refundOfAPaymentThatNeededAttentionIsStillRetriedByTheJob() throws Exception {
+        // the confirmation was refused for good (needs attention), later the booking is refunded anyway
+        doThrow(new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "TICKET_ISSUE_REJECTED", "refused"))
+                .when(bookingClient).confirmBooking(eq(bookingId), anyLong());
+        String body = pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success")
+                .andExpect(jsonPath("$.needsAttention").value(true)).andReturn().getResponse().getContentAsString();
+        long paymentId = ((Number) JsonPath.read(body, "$.id")).longValue();
+        doThrow(new IllegalStateException("provider down")).when(paymentProvider)
+                .refund(anyString(), anyLong(), anyString(), anyString());
+
+        refund(paymentId, bookingId).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REFUND_PENDING"));
+        assertThat(payment(paymentId).isNeedsAttention()).isFalse(); // a new step: the job must pick it up
+
+        doCallRealMethod().when(paymentProvider).refund(anyString(), anyLong(), anyString(), anyString());
+        runRecoveryJob();
+        assertThat(payment(paymentId).getStatus()).isEqualTo(PaymentStatus.REFUNDED);
+    }
+
+    @Test
     void paymentWithoutMoneyCannotBeRefunded() throws Exception {
         String body = pay(UUID.randomUUID().toString(), USER, bookingId, "tok_fail")
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();

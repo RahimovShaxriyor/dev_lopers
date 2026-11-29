@@ -67,14 +67,15 @@ spring:
               uri: ${SEAT_SERVICE_URL:http://localhost:8082}
               predicates:
                 - Path=/api/seats,/api/seats/**
-            # A refund runs ticket, payment (provider) and seat steps in the request: up to ~31 s (ADR 0011)
+            # A refund runs event, ticket, payment (provider) and seat steps in the request: up to ~38 s with connect
+            # timeouts, ~45 s if a new service token is needed (ADR 0011): 50 s, so a slow success is not cut off as 504
             - id: booking-service-refund
               uri: ${BOOKING_SERVICE_URL:http://localhost:8083}
               predicates:
                 - Path=/api/bookings/*/refund
                 - Method=POST
               metadata:
-                response-timeout: 40000
+                response-timeout: 50000
             - id: booking-service
               uri: ${BOOKING_SERVICE_URL:http://localhost:8083}
               predicates:

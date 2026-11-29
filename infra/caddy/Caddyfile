@@ -13,10 +13,10 @@
 
 	# The API goes straight to the gateway. Caddy replaces any X-Forwarded-For sent by the client with the visitor
 	# address; the gateway believes it because the request comes from this container (RATE_LIMIT_TRUSTED_PROXY_HOSTS).
-	# The slowest calls (payment, refund) take up to 40 s at the gateway.
+	# The slowest calls (payment, refund) take up to 50 s at the gateway (refund).
 	reverse_proxy /api/* api-gateway:8080 {
 		transport http {
-			response_header_timeout 45s
+			response_header_timeout 55s
 		}
 	}
 

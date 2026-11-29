@@ -17,8 +17,8 @@ import { isTokenDto } from './guards';
 const API_BASE = '/api';
 export const REFRESH_MODE_HEADER = { 'X-Refresh-Mode': 'cookie' } as const;
 const TIMEOUT_MS = 20_000;
-/** Payments and refunds wait for the provider and other services: the gateway allows them 40 s. */
-export const SLOW_TIMEOUT_MS = 45_000;
+/** Payments and refunds wait for the provider and other services: the gateway allows them up to 50 s. */
+export const SLOW_TIMEOUT_MS = 55_000;
 
 let accessToken: string | null = null;
 let tokenGeneration = 0;
