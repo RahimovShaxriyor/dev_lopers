@@ -68,6 +68,9 @@ const FAILURE_CODES: Record<string, string> = {
   PROVIDER_UNAVAILABLE: 'PROVIDER_NO_ANSWER',
 };
 
+/** Refusals of POST /payments after which the payment is already FAILED on the server (nothing was charged). */
+const START_REFUSED_CODES = ['BOOKING_SERVICE_UNAVAILABLE', 'BOOKING_REJECTED'];
+
 /** A booking that cannot be cancelled any more (already paid, expired, gone) does not need another attempt. */
 const isFinalAnswer = (error: unknown) => isApiError(error) && (error.status === 404 || error.status === 409);
 
@@ -122,8 +125,9 @@ export function useCheckoutFlow(eventId: number) {
   /** Saves the checkout; bookings whose cancel failed earlier are kept unless {@code orphanIds} is given. */
   const store = useCallback(
     (next: Omit<StoredCheckout, 'orphanIds'> | null, orphanIds: number[] = stored.current?.orphanIds ?? []) => {
+      const empty = !next || (next.bookingIds.length === 0 && Object.keys(next.paymentKeys).length === 0);
       const value: StoredCheckout | null =
-        next || orphanIds.length > 0
+        !empty || orphanIds.length > 0
           ? { bookingIds: next?.bookingIds ?? [], paymentKeys: next?.paymentKeys ?? {}, ...(orphanIds.length > 0 ? { orphanIds } : {}) }
           : null;
       stored.current = value;
@@ -185,11 +189,11 @@ export function useCheckoutFlow(eventId: number) {
     try {
       bookings = await Promise.all(saved.bookingIds.map((id) => api.booking(id)));
     } catch (error) {
-      if (isApiError(error) && (error.status === 404 || error.status === 403)) {
-        store(null); // not this visitor's bookings any more (other account, deleted): start again
+      if (isApiError(error) && error.status === 404) {
+        store(null); // not this visitor's bookings (booking-service answers 404 for another account's): start again
         show({ step: 'review' });
       } else {
-        setProblem({ error }); // temporary (network, 5xx, 429): keep the checkout, let the visitor retry
+        setProblem({ error }); // temporary (network, 5xx, 429) or 403 (blocked, password change): keep it, retry later
         show({ step: 'restoreError' });
       }
       return;
@@ -252,6 +256,11 @@ export function useCheckoutFlow(eventId: number) {
     const order = state;
     const bookingIds = order.bookings.map((item) => item.id);
     let keys: Record<string, string> = { ...(stored.current?.paymentKeys ?? {}) };
+    let attentionId: number | null = null;
+    const dropKey = (keyName: string) => {
+      keys = Object.fromEntries(Object.entries(keys).filter(([name]) => name !== keyName)); // a new attempt needs a new key
+      store({ bookingIds, paymentKeys: keys });
+    };
     setProblem(null);
     show({ ...order, step: 'paying', waitingForBank: false });
     try {
@@ -263,6 +272,7 @@ export function useCheckoutFlow(eventId: number) {
         const idempotencyKey = keys[keyName] ?? crypto.randomUUID();
         keys = { ...keys, [keyName]: idempotencyKey };
         store({ bookingIds, paymentKeys: keys }); // saved before the call: a retry after a lost answer reuses it
+        attentionId = item.id;
         try {
           let payment = await api.pay(item.id, cardToken, idempotencyKey);
           if (payment.status === 'PENDING') {
@@ -271,11 +281,14 @@ export function useCheckoutFlow(eventId: number) {
             show({ ...order, step: 'paying', waitingForBank: false });
           }
           if (payment.status === 'FAILED') {
-            keys = Object.fromEntries(Object.entries(keys).filter(([name]) => name !== keyName)); // a new attempt needs a new key
-            store({ bookingIds, paymentKeys: keys });
+            dropKey(keyName);
           }
           checkPayment(payment);
         } catch (error) {
+          // the backend refused to start the payment and marked it FAILED: replaying this key would only repeat that
+          if (isApiError(error) && (TERMINAL_CODES.includes(error.code) || START_REFUSED_CODES.includes(error.code))) {
+            dropKey(keyName);
+          }
           // paid; the backend confirms the booking by itself - checked below
           if (!isApiError(error, 'BOOKING_CONFIRMATION_PENDING')) {
             throw error;
@@ -294,8 +307,11 @@ export function useCheckoutFlow(eventId: number) {
       }
       setProblem({ error });
       if (isApiError(error, 'PAYMENT_NEEDS_ATTENTION')) {
-        // money was taken but the backend gave up: support decides; paying again must not be possible
-        store(null);
+        // money was taken but the backend gave up: support decides; paying again must not be possible.
+        // The other unpaid seats of the order are released; paid ones are in the account (link on the screen).
+        const others = order.bookings.filter((item) => item.id !== attentionId && item.status === 'PENDING');
+        const notCancelled = await cancelBookings(others.map((item) => item.id));
+        store(null, [...new Set([...(stored.current?.orphanIds ?? []), ...notCancelled])]);
         booking.clear();
         show({ step: 'attention' });
         return;
@@ -326,7 +342,15 @@ export function useCheckoutFlow(eventId: number) {
     const order = state;
     setProblem(null);
     show({ ...order, step: 'cancelling' });
-    const bookings = await Promise.all(order.bookings.map((item) => api.booking(item.id))).catch(() => order.bookings);
+    let bookings: BookingDto[];
+    try {
+      bookings = await Promise.all(order.bookings.map((item) => api.booking(item.id)));
+    } catch (error) {
+      // never decide on old statuses: a booking may have been paid meanwhile
+      setProblem({ error });
+      show(order);
+      return;
+    }
     await settle(bookings, { step: 'review' }); // settle cancels the unpaid ones
   };
 
@@ -338,12 +362,18 @@ export function useCheckoutFlow(eventId: number) {
     if (state.step !== 'payment' || currentStep.current !== 'payment') {
       return;
     }
-    const bookings = await Promise.all(state.bookings.map((item) => api.booking(item.id))).catch(() => state.bookings);
-    if (currentStep.current !== 'payment') {
-      return; // the visitor started paying or cancelling meanwhile: that decides
+    show({ ...state, step: 'cancelling' }); // from now on pay and cancel are refused
+    let bookings: BookingDto[];
+    try {
+      bookings = await Promise.all(state.bookings.map((item) => api.booking(item.id)));
+    } catch (error) {
+      // never decide on old statuses (a booking may have been paid); the checkout stays saved, retry restores it
+      setProblem({ error });
+      show({ step: 'restoreError' });
+      return;
     }
     await settle(bookings, { step: 'expired' });
-  }, [settle, state]);
+  }, [settle, show, state]);
 
   const retryTickets = () => {
     if (state.step === 'ticketsError') {

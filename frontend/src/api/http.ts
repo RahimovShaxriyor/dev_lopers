@@ -72,7 +72,8 @@ export async function request<T>(path: string, options: RequestOptions<T> = {}):
       // another call already refreshed (or the visitor logged in again) while this one ran: just repeat it
       return parse(await send(path, options, accessToken), options.guard);
     }
-    if (await refreshSession()) {
+    // a refresh that started before the current token cannot renew it: then one more, own refresh
+    if ((await refreshSession()) && (accessToken !== usedToken || (await refreshSession()))) {
       return parse(await send(path, options, accessToken), options.guard);
     }
   }

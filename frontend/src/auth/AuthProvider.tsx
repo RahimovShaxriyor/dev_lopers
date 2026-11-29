@@ -29,6 +29,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!signedIn) {
         version.current += 1;
         setSession({ status: 'signedOut' });
+        clearCheckoutStorage(); // the session ended by itself: nothing of the purchase stays for the next visitor
       }
     });
     return () => {
@@ -37,11 +38,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  /** Uses new tokens and loads the user; applied only if nothing newer happened meanwhile. */
-  const start = useCallback(async (tokens: TokenDto) => {
+  /**
+   * Uses new tokens and loads the user; applied only if nothing newer happened meanwhile. {@code ifMeFails}: what to
+   * show when the tokens are valid but /users/me did not answer (the password change itself already happened).
+   */
+  const start = useCallback(async (tokens: TokenDto, ifMeFails?: (current: Session) => Session) => {
     const mine = ++version.current;
     setAccessToken(tokens.accessToken);
-    const user = await api.me();
+    let user;
+    try {
+      user = await api.me();
+    } catch (error) {
+      if (!ifMeFails) {
+        throw error;
+      }
+      if (mine === version.current) {
+        setSession(ifMeFails);
+      }
+      return;
+    }
     if (mine === version.current) {
       setSession({
         status: 'signedIn',
@@ -61,7 +76,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const changePassword = useCallback(
-    async (currentPassword: string, newPassword: string) => start(await api.changePassword(currentPassword, newPassword)),
+    async (currentPassword: string, newPassword: string) =>
+      start(await api.changePassword(currentPassword, newPassword), (current) =>
+        current.status === 'signedIn' ? { status: 'signedIn', user: { ...current.user, mustChangePassword: false } } : current,
+      ),
     [start],
   );
 

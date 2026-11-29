@@ -24,6 +24,8 @@ export function AccountPage() {
   const { t } = useI18n();
   const { session } = useAuth();
   const logout = useLogout();
+  /** A refund cancels the ticket: the tickets list is loaded again. */
+  const [ticketsVersion, setTicketsVersion] = useState(0);
   useDocumentTitle(`${t('account.title')} — Chipta`);
   if (session.status !== 'signedIn') {
     return null; // RequireAuth shows this page only to a logged-in visitor
@@ -44,8 +46,8 @@ export function AccountPage() {
           <dd>{roles}</dd>
         </div>
       </dl>
-      <MyTickets />
-      <MyBookings />
+      <MyTickets version={ticketsVersion} />
+      <MyBookings onRefunded={() => setTicketsVersion((value) => value + 1)} />
       <section className={styles.accountSection} aria-labelledby="password-title">
         <h2 id="password-title" className={styles.blockTitle}>
           {t('password.title')}
@@ -59,9 +61,10 @@ export function AccountPage() {
   );
 }
 
-function MyTickets() {
+function MyTickets({ version }: { version: number }) {
   const { t } = useI18n();
-  const load = useCallback((page: number) => api.myTickets(page, PAGE_SIZE), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a new version means "load again"
+  const load = useCallback((page: number) => api.myTickets(page, PAGE_SIZE), [version]);
   const paged = usePagedList<TicketDto>(load);
   const events = useEventsById(paged.list.status === 'ready' ? paged.list.items.map((ticket) => ticket.eventId) : []);
   return (
@@ -75,7 +78,7 @@ function MyTickets() {
   );
 }
 
-function MyBookings() {
+function MyBookings({ onRefunded }: { onRefunded: () => void }) {
   const { t } = useI18n();
   const load = useCallback((page: number) => api.myBookings(page, PAGE_SIZE), []);
   const paged = usePagedList<BookingDto>(load);
@@ -87,7 +90,15 @@ function MyBookings() {
       empty={t('account.bookings.empty')}
       paged={paged}
       render={(item) => (
-        <BookingRow key={item.id} booking={item} event={events.get(item.eventId)} onChange={paged.replace} />
+        <BookingRow
+          key={item.id}
+          booking={item}
+          event={events.get(item.eventId)}
+          onChange={(changed) => {
+            paged.replace(changed);
+            onRefunded();
+          }}
+        />
       )}
     />
   );

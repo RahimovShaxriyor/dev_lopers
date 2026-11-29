@@ -90,7 +90,7 @@ describe('useCheckoutFlow', () => {
       expect(stored()).toEqual({ bookingIds: [5], paymentKeys: { 5: 'key-5' } });
     });
 
-    it.each([503, 429])('keeps the saved checkout on %i', async (status) => {
+    it.each([503, 429, 403])('keeps the saved checkout on %i', async (status) => {
       sessionStorage.setItem(STORAGE, JSON.stringify({ bookingIds: [5], paymentKeys: {} }));
       api.booking.mockRejectedValueOnce(new ApiError(status, 'SERVICE_UNAVAILABLE', 'down'));
       const { result } = await openCheckout();
@@ -98,9 +98,9 @@ describe('useCheckoutFlow', () => {
       expect(stored()).not.toBeNull();
     });
 
-    it.each([404, 403])('forgets the saved checkout on %i (not this visitor\'s bookings)', async (status) => {
+    it('forgets the saved checkout on 404 (not this visitor\'s bookings)', async () => {
       sessionStorage.setItem(STORAGE, JSON.stringify({ bookingIds: [5], paymentKeys: {} }));
-      api.booking.mockRejectedValueOnce(new ApiError(status, 'BOOKING_NOT_FOUND', 'gone'));
+      api.booking.mockRejectedValueOnce(new ApiError(404, 'BOOKING_NOT_FOUND', 'gone'));
       const { result } = await openCheckout();
       expect(result.current.state.step).toBe('review');
       expect(stored()).toBeNull();
@@ -113,6 +113,13 @@ describe('useCheckoutFlow', () => {
       expect(api.cancelBooking.mock.calls).toEqual([[7], [8]]);
       expect(result.current.state.step).toBe('review');
       expect(stored()).toEqual({ bookingIds: [], paymentKeys: {}, orphanIds: [8] }); // 8 is tried again next time
+    });
+
+    it('leaves nothing in storage once every leftover booking is cancelled', async () => {
+      sessionStorage.setItem(STORAGE, JSON.stringify({ bookingIds: [], paymentKeys: {}, orphanIds: [7] }));
+      api.cancelBooking.mockResolvedValueOnce(booking(7, 'CANCELLED'));
+      await openCheckout();
+      expect(sessionStorage.getItem(STORAGE)).toBeNull();
     });
   });
 
@@ -175,6 +182,41 @@ describe('useCheckoutFlow', () => {
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(result.current.state.step).toBe('review');
+    });
+
+    it('never settles on old statuses: a cancel whose re-read fails stays on the payment step', async () => {
+      const { result } = await inPayment();
+      api.booking.mockRejectedValue(ApiError.network());
+      await act(async () => {
+        await result.current.cancel();
+      });
+      expect(api.cancelBooking).not.toHaveBeenCalled();
+      expect(result.current.state.step).toBe('payment');
+      expect(stored()).toEqual({ bookingIds: [5], paymentKeys: {} });
+    });
+
+    it('refuses pay and cancel once the hold expiry started', async () => {
+      const { result } = await inPayment();
+      api.booking.mockResolvedValue(booking(5, 'EXPIRED'));
+      const flow = result.current;
+      await act(async () => {
+        void flow.expire();
+        void flow.pay('tok_success');
+        void flow.cancel();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(api.pay).not.toHaveBeenCalled();
+      expect(result.current.state.step).toBe('expired');
+    });
+
+    it('drops the key when the backend refused to start the payment (already FAILED there)', async () => {
+      const { result } = await inPayment();
+      api.pay.mockRejectedValue(new ApiError(503, 'BOOKING_SERVICE_UNAVAILABLE', 'down'));
+      await act(async () => {
+        await result.current.pay('tok_success');
+      });
+      expect(result.current.state.step).toBe('payment');
+      expect(stored()?.paymentKeys).toEqual({});
     });
 
     it('does not cancel once paying started', async () => {
@@ -245,6 +287,20 @@ describe('useCheckoutFlow', () => {
       });
       expect(result.current.problem?.error).toMatchObject({ code: 'BOOKING_EXPIRED' });
       expect(result.current.state.step).toBe('expired');
+    });
+
+    it('releases the other unpaid seats when one payment needs attention', async () => {
+      sessionStorage.setItem(STORAGE, JSON.stringify({ bookingIds: [5, 6], paymentKeys: {} }));
+      api.booking.mockImplementation(async (id: number) => booking(id));
+      const { result } = await openCheckout();
+      api.pay.mockResolvedValue(payment('SUCCESS', { bookingConfirmed: false, needsAttention: true }));
+      api.cancelBooking.mockResolvedValue(booking(6, 'CANCELLED'));
+      await act(async () => {
+        await result.current.pay('tok_success');
+      });
+      expect(result.current.state.step).toBe('attention');
+      expect(api.cancelBooking.mock.calls).toEqual([[6]]);
+      expect(stored()).toBeNull();
     });
 
     it('never offers to pay again when the payment needs attention', async () => {
