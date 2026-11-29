@@ -1,54 +1,85 @@
-# Chipta
+<div align="center">
+
+# chipta.
+
+**Билеты на вечеринки, концерты и фестивали Ташкента.**
+Микросервисная платформа: от выбора места до QR-билета на входе.
 
 [![CI](https://github.com/RahimovShaxriyor/dev_lopers/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/RahimovShaxriyor/dev_lopers/actions/workflows/ci.yml)
-![Java 21](https://img.shields.io/badge/java-21-informational)
-![Spring Boot 4.1](https://img.shields.io/badge/spring%20boot-4.1-informational)
+![Java 21](https://img.shields.io/badge/Java-21-orange)
+![Spring Boot 4.1](https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F)
+![React 19](https://img.shields.io/badge/React-19-61DAFB)
+![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-336791)
+![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED)
 
-Chipta — бэкенд системы продажи билетов на мероприятия, построенный на микросервисах. Он покрывает весь путь
-покупателя:
-- выбор места и его временное резервирование;
-- оплату;
-- выпуск электронного билета с QR-токеном и его проверку на входе.
+<img src="docs/images/hero.webp" alt="Главная страница Chipta: 3D-сцена клубной ночи" width="100%">
 
-Ключевые свойства системы:
-
-- **Одно место — один покупатель.** Конкурирующие брони разрешаются атомарными операциями на уровне базы данных.
-- **Идемпотентные платежи.** Повтор запроса не приводит к повторному списанию.
-- **Аутентификация на JWT (RS256).** Токены проверяют и gateway, и каждый сервис. Ролевая модель USER / ORGANIZER / ADMIN.
-- **Изоляция данных.** У каждого сервиса свой сервер PostgreSQL, своя база и своя учётная запись (не суперпользователь).
-- **Веб-сайт.** React + TypeScript с 3D-сценой, uz / ru / en. Работает с API через тот же домен, refresh-токен
-  хранится в HttpOnly cookie.
+</div>
 
 ## Содержание
 
+- [Что умеет](#что-умеет)
+- [Скриншоты](#скриншоты)
 - [Архитектура](#архитектура)
 - [Быстрый старт](#быстрый-старт)
-- [Конфигурация](#конфигурация)
-- [Production](#production)
+- [Как проверить](#как-проверить)
+- [Отказоустойчивость](#отказоустойчивость)
 - [API](#api)
 - [Безопасность](#безопасность)
+- [Надёжность платежей](#надёжность-платежей)
+- [Конфигурация](#конфигурация)
+- [Production](#production)
 - [Разработка](#разработка)
-- [Статус проекта](#статус-проекта)
 - [Документация](#документация)
+- [Ограничения и планы](#ограничения-и-планы)
+- [Команда](#команда)
+
+## Что умеет
+
+**Для посетителя**
+- Афиша с фото, жанрами, ценой «от …» и бейджами «18+», «Мало мест», «Распродано».
+- Выбор мест на схеме зала, удержание места на время оплаты с таймером.
+- Оплата (сейчас тестовый провайдер), электронный билет с QR-кодом.
+- Личный кабинет: мои билеты и брони, возврат денег до начала мероприятия, смена пароля.
+- Сайт на трёх языках (uz / ru / en), 3D-сцена клубной ночи на главной, облегчённый режим для телефонов.
+
+**Для организатора**
+- Создание мероприятий и схемы зала, публикация, отмена с автоматическим возвратом всем покупателям.
+- Проверка QR на входе: билет пропускает только один раз и только на своё мероприятие.
+
+**Для платформы**
+- Роли USER / ORGANIZER / ADMIN, блокировка пользователей, журнал действий администраторов.
+- Отдельный сервер PostgreSQL у каждого сервиса, бэкапы и восстановление одной базы.
+- Отказ одного сервиса не роняет остальные: проверяется скриптом, отчёт в репозитории.
+
+## Скриншоты
+
+| Афиша | Страница мероприятия |
+|---|---|
+| <img src="docs/images/afisha.webp" alt="Афиша с карточками мероприятий"> | <img src="docs/images/event.webp" alt="Страница мероприятия"> |
+
+| Личный кабинет | Телефон |
+|---|---|
+| <img src="docs/images/account.webp" alt="Мои билеты и брони"> | <img src="docs/images/phone.webp" alt="Афиша на телефоне" width="260"> |
 
 ## Архитектура
 
 ```mermaid
 flowchart LR
-    client([Client]) --> web[web: nginx + React]
+    client([Браузер]) --> web[web: nginx + React]
     web -->|/api| gw[api-gateway]
     gw --- redis[(Redis)]
-    gw --> identity[identity-service]
-    gw --> event[event-service]
-    gw --> seat[seat-service]
-    gw --> booking[booking-service]
-    gw --> payment[payment-service]
-    gw --> ticket[ticket-service]
-    booking -. internal .-> seat
-    booking -. internal .-> ticket
-    payment -. internal .-> booking
-    seat -. internal .-> event
-    ticket -. internal .-> event
+    gw --> identity[identity]
+    gw --> event[event]
+    gw --> seat[seat]
+    gw --> booking[booking]
+    gw --> payment[payment]
+    gw --> ticket[ticket]
+    payment -. confirm .-> booking
+    booking -. hold / sell .-> seat
+    booking -. issue .-> ticket
+    seat -. status .-> event
+    ticket -. organizer .-> event
     identity --- iddb[(postgres-identity)]
     event --- evdb[(postgres-event)]
     seat --- stdb[(postgres-seat)]
@@ -57,261 +88,237 @@ flowchart LR
     ticket --- tkdb[(postgres-ticket)]
 ```
 
-| Сервис | Порт | Назначение |
+| Сервис | Порт | Отвечает за |
 |---|---|---|
-| `web` | 3000 | Веб-сайт (React), `/api` проксируется на gateway; безопасные заголовки, CSP |
-| `api-gateway` | 8080 | Единая точка входа API: проверка JWT, rate limiting, маршрутизация, единый формат ошибок |
-| `identity-service` | 8086 | Учётные записи, роли, выпуск access- и refresh-токенов, JWKS, сервисные токены |
-| `event-service` | 8081 | Мероприятия |
-| `seat-service` | 8082 | Места, временное резервирование (hold), продажа |
-| `booking-service` | 8083 | Бронирования; оркестрирует цепочку оплата → продажа места → выпуск билета |
-| `payment-service` | 8084 | Платежи, идемпотентность, возвраты (сейчас — mock-провайдер) |
-| `ticket-service` | 8085 | Электронные билеты и проверка QR-токена |
-| `postgres-<сервис>` | — | Отдельный PostgreSQL 17 у каждого из 6 сервисов (`<сервис>_db`, владелец `<сервис>_user`); порты не публикуются |
+| `web` | 3000 | Сайт (React), прокси `/api` на gateway, CSP и заголовки безопасности |
+| `api-gateway` | 8080 | Единая точка входа: проверка JWT, rate limiting, маршрутизация, единый формат ошибок |
+| `identity-service` | 8086 | Аккаунты, роли, блокировка, access- и refresh-токены, JWKS, сервисные токены, журнал действий |
+| `event-service` | 8081 | Мероприятия, владелец, статусы и переходы между ними, фильтры афиши |
+| `seat-service` | 8082 | Места, удержание (hold), продажа, сводка цен и свободных мест |
+| `booking-service` | 8083 | Брони, лимит мест на пользователя, возвраты, отмена мероприятий |
+| `payment-service` | 8084 | Платежи, идемпотентность, сверка и возвраты (mock-провайдер) |
+| `ticket-service` | 8085 | Билеты, QR-токены, однократная проверка на входе |
+| `postgres-<сервис>` | — | Свой PostgreSQL 17 у каждого из 6 сервисов, роль без прав суперпользователя |
 
-Сервисы обмениваются данными синхронно по HTTP. Служебные эндпоинты `/internal/**`:
-- требуют сервисный токен с ролью `SERVICE`;
-- не публикуются через gateway.
-
-Решения и их обоснование собраны в [Architecture Decision Records](docs/decisions/). Подробное описание
-архитектуры — в [docs/architecture.md](docs/architecture.md).
-
-**Стек:**
+Как устроено:
+- **Синхронный HTTP.** Цепочку «оплата → продажа места → выпуск билета» ведёт payment-service. Сбои добиваются фоновыми задачами с повторами ([ADR 0001](docs/decisions/0001-booking-orchestrator-sync-rest.md), [ADR 0010](docs/decisions/0010-payment-reliability.md)).
+- **Служебные `/internal/**`.** Нужен сервисный токен, и каждый эндпоинт принимает только свои сервисы-клиенты. Через gateway эти эндпоинты не публикуются.
+- **Одно место — один покупатель.** Атомарные условные `UPDATE` и уникальные индексы ([ADR 0002](docs/decisions/0002-atomic-conditional-update.md)).
+- **Деньги и время.** Деньги — целые числа в тийинах ([ADR 0003](docs/decisions/0003-money-as-long-minor-units.md)), время — UTC.
 
 | Область | Технологии |
 |---|---|
-| Язык и фреймворк | Java 21, Spring Boot 4.1 |
-| Gateway и безопасность | Spring Cloud Gateway, Spring Security (OAuth2 Resource Server) |
+| Бэкенд | Java 21, Spring Boot 4.1, Spring Cloud Gateway, Spring Security (OAuth2 Resource Server) |
 | Данные | Spring Data JPA, Flyway, PostgreSQL 17, Redis 7 |
-| Тесты | JUnit 5, Testcontainers, Vitest, браузерный e2e в Chrome |
 | Веб | React 19, TypeScript, Vite, React Three Fiber, Motion, nginx |
-| Инфраструктура | Docker Compose, GitHub Actions |
+| Наблюдаемость | Micrometer, Prometheus, OpenTelemetry (traceId), структурированные логи |
+| Тесты | JUnit 5, Testcontainers, Vitest, Testing Library, e2e в Chrome |
+| Инфраструктура | Docker Compose, Caddy (HTTPS), GitHub Actions, Dependabot |
 
 ## Быстрый старт
 
-Требования: Docker с Compose v2. Для сборки вне Docker также нужен JDK 21; Maven Wrapper входит в репозиторий.
+Нужен Docker с Compose v2. Для сборки без Docker — ещё JDK 21, Maven Wrapper уже в репозитории.
 
 ```bash
 git clone git@github.com:RahimovShaxriyor/dev_lopers.git
 cd dev_lopers
-# .env из шаблона, все заглушки change-me заменяются случайными значениями (с ними сервисы не стартуют)
+
+# .env из шаблона: все заглушки change-me заменяются случайными значениями (с заглушками сервисы не стартуют)
 cp .env.example .env
-for k in $(grep -o '^[A-Z_]*=change-me.*' .env | cut -d= -f1); do sed -i.bak "s/^$k=.*/$k=$(openssl rand -hex 24)/" .env; done; rm -f .env.bak
+for k in $(grep -o '^[A-Z_]*=change-me.*' .env | cut -d= -f1); do
+  sed -i.bak "s/^$k=.*/$k=$(openssl rand -hex 24)/" .env
+done; rm -f .env.bak
+
 docker compose up -d --build --wait
 ```
 
-Сайт откроется на **http://localhost:3000**, API (gateway) — на `http://localhost:8080`. При первом запуске:
-- создаётся администратор из `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD`; при первом входе он обязан сменить
-  этот пароль (`POST /api/auth/change-password`), до этого остальные вызовы получают `403 PASSWORD_CHANGE_REQUIRED`;
-- в профиле `dev` загружаются демонстрационные мероприятия и места.
+| Что | Где |
+|---|---|
+| Сайт | http://localhost:3000 |
+| API (gateway) | http://localhost:8080 (порт задаёт `GATEWAY_HOST_PORT`) |
+| Swagger UI всех сервисов | http://localhost:8080/swagger-ui.html |
 
-Проверить работу всей системы можно сквозным сценарием (нужны `curl` и `jq`):
+При первом запуске:
+- **Администратор** создаётся из `IDENTITY_ADMIN_EMAIL` / `IDENTITY_ADMIN_PASSWORD`. При первом входе он обязан сменить пароль, до этого API отвечает `403 PASSWORD_CHANGE_REQUIRED`.
+- **Демо-афиша** (профиль `dev`): 30 мероприятий на реальных площадках Ташкента с фото и тарифами. Даты считаются от текущего дня.
+- **Тестовая оплата:** карта `tok_fail` отклоняется, любая другая проходит.
+
+## Как проверить
 
 ```bash
-./scripts/e2e-smoke.sh
+./scripts/e2e-smoke.sh                        # сквозной сценарий API: регистрация → бронь → оплата → билет → QR → возврат → отмена
+cd frontend && node scripts/e2e.mjs http://localhost:3000   # тот же путь в браузере
+./scripts/resilience-check.sh                 # по очереди выключает каждый компонент и проверяет, что работает
 ```
 
-Пример ручного сценария через `curl` и готовые запросы для IntelliJ / VS Code — в [docs/http/](docs/http/).
-Как проверить backend руками, все скрипты проверки и что работает при отказе одного сервиса
-(`./scripts/resilience-check.sh`) — в [docs/testing.md](docs/testing.md); перед релизом — [docs/release-checklist.md](docs/release-checklist.md).
+Пошаговая ручная проверка бэкенда (Swagger, curl, тестовые карты, логи, метрики) описана в [docs/testing.md](docs/testing.md). Готовые запросы для IntelliJ и VS Code лежат в [docs/http/](docs/http/).
+
+## Отказоустойчивость
+
+`./scripts/resilience-check.sh` по очереди останавливает каждый из 14 компонентов и прогоняет 13 сценариев, затем включает компонент обратно. Если прервать скрипт, весь стек всё равно поднимается обратно. Сводка последнего прогона ([полный отчёт](docs/resilience-report.md)):
+
+| Выключен | Перестаёт работать (остальное работает) | Поднимается за |
+|---|---|---|
+| identity / его БД | вход, обновление токена, профиль. Уже вошедшие пользователи продолжают покупать | 18 с / 7 с |
+| event / его БД | афиша, места, бронь, оплата | 18 с / 8 с |
+| seat / его БД | места, бронь, оплата | 18 с / 7 с |
+| booking / его БД | бронь, оплата | 19 с / 9 с |
+| payment / его БД | только оплата | 19 с / 8 с |
+| ticket / его БД | мои билеты, проверка QR. Оплата проходит, билет выпускается автоматически после включения | 19 с / 7 с |
+| redis | ничего (лимиты запросов работают в режиме fail-open, для входа есть локальный лимит) | 9 с |
+| web | сайт. API на gateway работает | 12 с |
+
+Вместо зависаний клиент получает быстрый ответ `503` в формате Problem Details. Если оплата получила `503` из-за отказа event, seat, booking или payment, деньги не списаны, и бронь можно оплатить снова. Если отказал ticket, деньги уже списаны, а билет выпускается автоматически после восстановления.
+
+## API
+
+Внешние запросы идут через gateway с префиксом `/api`. Без токена доступны вход, регистрация, афиша и места. Остальным запросам нужен `Authorization: Bearer <access token>`.
+
+| Ресурс | Основное |
+|---|---|
+| `/api/auth` | `register`, `login`, `refresh`, `logout`, `change-password` |
+| `/api/users` | профиль, роли, блокировка и разблокировка (ADMIN) |
+| `/api/admin/audit` | журнал действий (ADMIN) |
+| `/api/events` | афиша с фильтрами (`category`, `from`/`to`, `city`, `q`, `upcoming`), создание и изменение (владелец или ADMIN) |
+| `/api/seats` | места и доступность, сводка `summary?eventIds=` (цена «от», свободные места), создание мест |
+| `/api/bookings` | бронь, мои брони, отмена, возврат денег |
+| `/api/payments` | оплата с заголовком `Idempotency-Key`, мои платежи |
+| `/api/tickets` | мои билеты, проверка QR (организатор мероприятия или ADMIN) |
+
+Правила:
+- **Ошибки** приходят в формате [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) со стабильным полем `code`, например `SEAT_NOT_AVAILABLE` или `TICKET_ALREADY_USED`.
+- **Списки** возвращаются постранично, `size` не больше 100.
+- **Деньги** передаются в тийинах (`long`), **время** — в UTC, ISO-8601.
+
+Полный справочник с примерами: [docs/api.md](docs/api.md).
+
+## Безопасность
+
+- **JWT RS256.** Access-токен живёт 15 минут. Подпись, `exp`, `iss` и `aud` проверяют и gateway, и каждый сервис. Ключи публикуются через JWKS, а при недоступности identity они держатся в кэше до 30 минут.
+- **Refresh-токены.** HttpOnly cookie, ротация при каждом использовании, отзыв всей сессии при повторном использовании старого токена. Сессия живёт не дольше 90 дней.
+- **Вход.** BCrypt, отказ в 2100 самых частых паролях, блокировка на 15 минут после 5 неудачных попыток. Ответ одинаковый для существующего и несуществующего email.
+- **QR-билеты.** Токен — HMAC от id билета, в базе хранится только SHA-256. Проверка однократная: повторное сканирование возвращает `TICKET_ALREADY_USED`.
+- **Межсервисные вызовы.** Отдельные сервисные токены, список разрешённых клиентов на каждый внутренний эндпоинт.
+- **Изоляция данных.** Отдельный сервер БД на сервис, роли без прав суперпользователя, порты баз наружу закрыты.
+- **Секреты.** Сервис не стартует с короткими секретами или с `change-me`. Первый администратор обязан сменить пароль.
+
+Модель угроз и чеклист: [docs/security.md](docs/security.md).
+
+## Надёжность платежей
+
+- **Двухфазная оплата.** Сначала бронь закрепляется за платежом и продлевает удержание места, потом списываются деньги. Медленная оплата (3DS) не заканчивается списанием, за которым идёт возврат.
+- **Без вечного PENDING.** Если провайдер не ответил, платёж сверяется по ключу идемпотентности. Деньги, пришедшие после отмены, автоматически возвращаются.
+- **Возвраты.** Статус `REFUND_PENDING` держится, пока провайдер не подтвердит возврат. Неудачные возвраты повторяются.
+- **Повторы с паузой.** Пауза удваивается, после исчерпания попыток ставится флаг `needs_attention` для ручного разбора, есть метрика.
+- **Отмена мероприятия.** Все брони отменяются, оплаченные возвращаются на 100%, билеты аннулируются.
+
+Подробности: [ADR 0010](docs/decisions/0010-payment-reliability.md), [ADR 0011](docs/decisions/0011-refunds-and-event-cancellation.md).
 
 ## Конфигурация
 
-Все параметры задаются в `.env`; шаблон с описанием — [.env.example](.env.example).
+Все параметры задаются в `.env`, шаблон с описанием — [.env.example](.env.example).
 
 | Переменная | Назначение |
 |---|---|
-| `POSTGRES_USER`, `POSTGRES_PASSWORD` | Суперпользователь серверов PostgreSQL (init-скрипт, бэкапы; сервисы его не используют) |
-| `*_DB_PASSWORD` | Пароли пользователей PostgreSQL (по одному на сервис, у каждого сервиса свой сервер) |
-| `BOOKING_SERVICE_CLIENT_SECRET`, `PAYMENT_SERVICE_CLIENT_SECRET`, `SEAT_SERVICE_CLIENT_SECRET`, `TICKET_SERVICE_CLIENT_SECRET` | Учётные данные сервисов для межсервисных вызовов (32+ символа, не `change-me`, иначе сервис не стартует) |
-| `QR_TOKEN_SECRET` | Ключ QR-токенов билетов (HMAC, 32+ символа); смена ключа делает все выданные QR недействительными |
-| `IDENTITY_ADMIN_EMAIL`, `IDENTITY_ADMIN_PASSWORD` | Первый администратор (пароль: политика паролей, не частый, не `change-me`; сменить при первом входе) |
-| `SPRING_PROFILES_ACTIVE` | `dev` — демо-данные (афиша из 30 событий — 29 опубликованных и 1 черновик, пометка `demo`; пересоздаётся при каждом старте: даты сдвигаются на период от следующей недели до ~9 недель вперёд, правки демо-событий сбрасываются, отменённые остаются отменёнными); `prod` — production-настройки и проверки (см. «Production») |
-| `CHIPTA_DOMAIN`, `CADDY_HTTP_PORT`, `CADDY_HTTPS_PORT` | Домен и порты HTTPS (только профиль compose `tls`) |
-| `WEB_HOST_PORT` | Порт веб-сайта (по умолчанию 3000) |
-| `GATEWAY_HOST_PORT` | Порт gateway на хосте (по умолчанию 8080, только `127.0.0.1`) |
-| `BOOKING_HOLD_DURATION` | Сколько неоплаченная бронь удерживает место (по умолчанию `PT10M`) |
-| `RATE_LIMIT_*` | Лимиты запросов в gateway |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` | Суперпользователь серверов БД (только init и бэкапы, сервисы его не используют) |
+| `*_DB_PASSWORD` | Пароль роли каждого сервиса в его базе |
+| `*_SERVICE_CLIENT_SECRET` | Секреты для межсервисных вызовов: не меньше 32 символов |
+| `QR_TOKEN_SECRET` | Ключ QR-токенов: не меньше 32 символов. После смены все выданные QR перестают работать |
+| `IDENTITY_ADMIN_EMAIL`, `IDENTITY_ADMIN_PASSWORD` | Первый администратор |
+| `SPRING_PROFILES_ACTIVE` | `dev` — демо-данные, `prod` — production-проверки |
+| `WEB_HOST_PORT`, `GATEWAY_HOST_PORT` | Порты сайта и gateway на хосте |
+| `BOOKING_HOLD_DURATION` | Сколько неоплаченная бронь держит место (по умолчанию `PT10M`) |
+| `CHIPTA_DOMAIN` | Домен для HTTPS (профиль `tls`) |
 
-**Ключ подписи токенов.** По умолчанию identity-service при каждом запуске создаёт временный ключ подписи.
-Для постоянного ключа выполните:
+**Базы данных:**
 
 ```bash
-./scripts/generate-jwt-key.sh
-docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml up -d
+./scripts/backup-db.sh                    # все 6 баз -> backups/<сервис>/, хранятся 7 последних
+./scripts/backup-db.sh payment            # одна база
+./scripts/restore-db.sh payment backups/payment/<файл>.dump   # сначала во временную базу, затем подмена
+docker compose exec postgres-event psql -U event_user event_db # консоль
 ```
 
-**Базы данных.** У каждого сервиса свой сервер PostgreSQL (`postgres-event` … `postgres-identity`), порты наружу не
-открыты; консоль: `docker compose exec postgres-event psql -U event_user event_db`. Порты `127.0.0.1:5441–5446`
-(event, seat, booking, payment, ticket, identity) — по желанию: `docker compose -f docker-compose.yml -f docker-compose.db-ports.yml up -d`.
-
-```bash
-./scripts/backup-db.sh                  # все 6 баз -> backups/<сервис>/<сервис>_db-<UTC>.dump, хранятся 7 последних (KEEP=N)
-./scripts/backup-db.sh payment          # одна база
-./scripts/restore-db.sh payment backups/payment/payment_db-<UTC>.dump   # сначала во временную базу, затем подмена (сервис стоит секунды)
-```
-
-Переход со старой схемы (один сервер `postgres` на все базы, до ветки `feat/db-per-service`):
-`./scripts/migrate-to-db-per-service.sh` — останавливает сервисы, переносит каждую базу (pg_dump/pg_restore, владелец
-`<сервис>_user`), сравнивает число строк в каждой таблице, затем `docker compose up -d --build --wait`. Старый volume
-не удаляется (сервис `postgres` остаётся в профиле compose `legacy`); команды удаления скрипт печатает в конце.
-Пока в старом volume есть данные, а миграция не завершена (скрипт после сверки строк ставит метку
-`.migrated-from-legacy` в каждый новый volume), `docker compose up` не запустит систему: одноразовая проверка
-`db-upgrade-check` завершается ошибкой с подсказкой (иначе сервисы молча стартовали бы на пустых базах).
+Если вы переходите со старой схемы с одним общим сервером, запустите `./scripts/migrate-to-db-per-service.sh`. Он переносит каждую базу и сверяет число строк. Пока перенос не завершён, `docker compose up` не запустит сервисы на пустых базах.
 
 ## Production
 
-**Профиль `prod`** (`SPRING_PROFILES_ACTIVE=prod` в `.env`, применяется ко всем Java-сервисам):
-- сервис не стартует без постоянного ключа подписи (`JWT_PRIVATE_KEY_FILE`), вместе с профилем `dev`, с демо-данными
-  (`db/seed`) и с пустым или `change-me` паролем БД — в логе блок `APPLICATION FAILED TO START` с причиной;
-- Swagger UI и `/v3/api-docs` выключены;
-- логи — одна JSON-строка на событие (Elastic Common Schema) с `traceId`/`spanId`.
-
-Секреты проверяются в любом профиле: секрет сервиса и `QR_TOKEN_SECRET` — не короче 32 символов и не `change-me`,
-пароль администратора — по политике паролей (перед его созданием).
-
-**HTTPS (Caddy).** Профиль compose `tls` добавляет Caddy перед сайтом: сертификат Let's Encrypt для `CHIPTA_DOMAIN`
-выпускается автоматически, HTTP перенаправляется на HTTPS, ответы получают `Strict-Transport-Security`.
-DNS домена должен указывать на сервер, порты 80 и 443 — открыты.
-
 ```bash
-# в .env: CHIPTA_DOMAIN=chipta.example.uz, SPRING_PROFILES_ACTIVE=prod
+# в .env: SPRING_PROFILES_ACTIVE=prod, CHIPTA_DOMAIN=chipta.example.uz
 ./scripts/generate-jwt-key.sh
 docker compose -f docker-compose.yml -f docker-compose.jwt-key.yml --profile tls up -d --build --wait
 ```
 
-Без `--profile tls` всё работает как раньше: HTTP на порту 3000. Настройки Caddy — [infra/caddy/Caddyfile](infra/caddy/Caddyfile).
+- **Профиль `prod`.** Сервис не стартует без постоянного JWT-ключа, с демо-данными или со слабыми паролями. Swagger выключен, логи в JSON с `traceId`.
+- **HTTPS.** Caddy в профиле `tls`: сертификат Let's Encrypt, редирект на HTTPS, HSTS.
+- **Ресурсы.** Лимиты памяти и CPU у каждого контейнера, ротация логов.
+- **Метрики.** `/actuator/prometheus` на внутреннем порту 9091 каждого сервиса, есть свои счётчики для алертов. Каждому запросу присваиваются `X-Request-Id` и сквозной `traceId`.
 
-**Ресурсы.** У каждого контейнера `mem_limit` и `cpus` (Java-сервисы: 512 МБ, heap — 75 %), логи Docker
-ротируются: 3 файла по 10 МБ. Gateway при старте ждёт только identity-service и Redis.
-
-**Наблюдаемость.**
-- Метрики Prometheus: `/actuator/prometheus` на порту `9091` каждого Java-сервиса. Порт не публикуется и не
-  проксируется gateway/nginx — метрики доступны только внутри сети compose, например
-  `docker compose exec api-gateway wget -qO- localhost:9091/actuator/prometheus`.
-  Свои счётчики для алертов: `payments_needs_attention_total`, `bookings_refund_needs_attention_total`,
-  `auth_login_failed_total{reason}`, `auth_login_locked_total`, `auth_refresh_token_reuse_total`.
-- Трассировка (Micrometer Tracing + OpenTelemetry): каждый запрос получает `traceId`, gateway и HTTP-клиенты сервисов
-  передают его дальше (`traceparent`), поэтому одна бронь видна в логах всех сервисов с одним `traceId`.
-  Спаны пока никуда не экспортируются (нет Jaeger/Tempo).
-- `X-Request-Id`: gateway принимает его от клиента (или создаёт) и возвращает в ответе, в том числе на свои ошибки.
-  Ответы 5xx сервисов содержат `traceId`.
-
-Чеклист перед запуском — [docs/security.md](docs/security.md#production-чеклист).
-
-## API
-
-Все внешние запросы идут через gateway с префиксом `/api`. Без токена доступны вход, регистрация и чтение
-мероприятий и мест; остальным запросам нужен заголовок `Authorization: Bearer <access token>`.
-
-| Ресурс | Основные операции |
-|---|---|
-| `/api/auth` | `register`, `login`, `refresh`, `logout` |
-| `/api/users` | профиль текущего пользователя, назначение ролей (ADMIN) |
-| `/api/events` | список и просмотр (черновики — только владелец и ADMIN); создание (ORGANIZER, ADMIN), изменение — владелец или ADMIN |
-| `/api/seats` | доступность мест; создание (владелец мероприятия или ADMIN) |
-| `/api/bookings` | создание, просмотр и отмена собственных бронирований |
-| `/api/payments` | оплата бронирования (заголовок `Idempotency-Key`) |
-| `/api/tickets` | собственные билеты; проверка QR-токена (организатор этого мероприятия или ADMIN) |
-
-Правила API:
-- Ошибки возвращаются в формате [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) со
-  стабильным машиночитаемым полем `code`.
-- Денежные суммы передаются целыми числами в минимальных единицах (тийинах).
-- Время передаётся в UTC в формате ISO-8601.
-
-Интерактивная документация всех сервисов собрана в одном Swagger UI на gateway:
-**http://localhost:8080/swagger-ui.html**. Сервис выбирается в списке «Select a definition». Чтобы вызывать
-защищённые методы, получите токен через `POST /api/auth/login` и вставьте его в «Authorize».
-
-Полное описание с примерами запросов и ответов — в [docs/api.md](docs/api.md).
-
-## Безопасность
-
-- **Access-токены.** JWT, подпись RS256, время жизни 15 минут. Проверяются подпись, `exp`, `iss` и `aud`.
-  Публичные ключи публикуются через JWKS.
-- **Refresh-токены.** Ротируются при каждом использовании. Повторное предъявление старого токена отзывает всю сессию.
-- **Пользователь.** Определяется только по проверенному токену; заголовки идентификации от клиента игнорируются.
-- **Межсервисные вызовы.** Авторизуются отдельными сервисными токенами (client credentials).
-- **Rate limiting.** Работает в Redis: по IP-адресу и по пользователю, с отдельным строгим лимитом на вход.
-  `X-Forwarded-For` принимается только от nginx сайта и Caddy.
-- **Первый администратор** обязан сменить пароль из `.env` при первом входе.
-
-Модель угроз, управление секретами и чеклист для production — в [docs/security.md](docs/security.md).
+Перед запуском: [docs/release-checklist.md](docs/release-checklist.md).
 
 ## Разработка
 
 ```bash
-./mvnw clean verify                  # сборка, unit- и integration-тесты (требуется Docker для Testcontainers)
-./mvnw -pl booking-service -am verify  # один модуль
+./mvnw clean verify                      # все модули: unit- и integration-тесты (Testcontainers, нужен Docker)
+./mvnw -pl booking-service -am verify    # один модуль
+cd frontend && npm ci && npm run build && npm run lint && npm run test
 ```
 
-Integration-тесты запускаются на реальных PostgreSQL и Redis в Testcontainers. Отдельно покрыты:
-- конкурентные сценарии: 100 параллельных броней одного места, параллельные refresh и платежи с одним ключом;
-- сценарии отказа: недоступный Redis, недоступный identity-service.
-
-Подробнее — [docs/testing.md](docs/testing.md).
-
-Структура репозитория:
-
 ```
-frontend/            веб-сайт: React + TypeScript + Vite, nginx (см. frontend/README.md)
 api-gateway/         Spring Cloud Gateway
-identity-service/    учётные записи и токены
+identity-service/    аккаунты, токены, роли, журнал действий
 event-service/       мероприятия
 seat-service/        места
-booking-service/     бронирования
+booking-service/     брони, возвраты, отмена мероприятий
 payment-service/     платежи
-ticket-service/      билеты
-common/              общий технический код сервисов (обработка ошибок, безопасность, HTTP-клиенты)
-infra/               инициализация PostgreSQL, Caddyfile (HTTPS)
-scripts/             сквозной тест, генерация ключа подписи, бэкап/восстановление и миграция баз
+ticket-service/      билеты и QR
+common/              общий код: ошибки, безопасность, HTTP-клиенты, проверки конфигурации
+frontend/            сайт: React + TypeScript + Vite, nginx
+infra/               инициализация PostgreSQL, Caddyfile
+scripts/             e2e, отказоустойчивость, бэкапы, миграция баз, ключ JWT
 docs/                архитектура, API, безопасность, тестирование, ADR
 ```
 
 Соглашения:
-- Каждый сервис владеет своей схемой и меняет её только миграциями Flyway.
-- Наружу отдаются только DTO.
-- Бизнес-ошибки имеют стабильные коды.
+- **Схема БД.** Каждый сервис владеет своей схемой и меняет её только миграциями Flyway.
+- **Ответы API.** Наружу отдаются только DTO, бизнес-ошибки имеют стабильные коды.
 
-CI (GitHub Actions) на каждый push и pull request выполняет сборку, все тесты (с порогом покрытия JaCoCo:
-отчёт — `*/target/site/jacoco/index.html`), `npm audit` и сквозной сценарий в Docker Compose. Dependabot раз в неделю
-предлагает обновления Maven, npm, базовых образов и GitHub Actions.
-
-## Статус проекта
-
-Проект в активной разработке. Работа идёт по [плану](docs/development-plan.md).
-
-Реализовано:
-- основной сценарий бронирования, оплаты и выпуска билетов;
-- аутентификация и авторизация;
-- rate limiting;
-- веб-сайт с полным путём покупки (регистрация → места → бронь → тестовая оплата → билет с QR-кодом).
-
-Следующие этапы:
-
-| Этап | Содержание |
-|---|---|
-| Надёжность | Асинхронные события через RabbitMQ и Transactional Outbox |
-| Бизнес-функции | Каталог и поиск, возвраты, check-in, интеграция с платёжными провайдерами |
-| Веб-клиент | «мои брони и билеты», категории и фото мероприятий (после доработки API) |
-| Эксплуатация | Prometheus/Grafana и экспорт трасс, резервное копирование, нагрузочное тестирование |
+**CI** (GitHub Actions) на каждый push и pull request: сборка, все тесты с порогом покрытия JaCoCo, `npm audit` и сквозной сценарий в Docker Compose. **Dependabot** раз в неделю обновляет Maven, npm, образы и GitHub Actions.
 
 ## Документация
 
-| Документ | Содержание |
+| Документ | О чём |
 |---|---|
-| [docs/architecture.md](docs/architecture.md) | Архитектура и ключевые решения |
+| [docs/architecture.md](docs/architecture.md) | Архитектура и потоки данных |
 | [docs/api.md](docs/api.md) | Справочник API |
-| [docs/security.md](docs/security.md) | Безопасность |
-| [docs/testing.md](docs/testing.md) | Запуск с нуля, ручная проверка backend, скрипты проверки, отказоустойчивость, автотесты |
+| [docs/security.md](docs/security.md) | Безопасность, модель угроз |
+| [docs/testing.md](docs/testing.md) | Запуск с нуля, ручная проверка, автотесты |
+| [docs/resilience-report.md](docs/resilience-report.md) | Отчёт проверки отказоустойчивости |
 | [docs/release-checklist.md](docs/release-checklist.md) | Чеклист релиза и известные ограничения |
-| [docs/resilience-report.md](docs/resilience-report.md) | Последний отчёт `scripts/resilience-check.sh` |
-| [docs/decisions/](docs/decisions/) | Architecture Decision Records |
-| [docs/development-plan.md](docs/development-plan.md) | План развития |
+| [docs/decisions/](docs/decisions/) | Architecture Decision Records (12 решений) |
+| [frontend/README.md](frontend/README.md) | Сайт: структура, 3D-сцена, фото |
+
+## Ограничения и планы
+
+Сейчас:
+- **Оплата.** Платёжный провайдер тестовый (mock).
+- **Почта.** Нет подтверждения email и восстановления пароля, для них нужен SMTP.
+- **Демо-данные.** Используют имена реальных артистов и только для локальной разработки. Перед публичным запуском их нужно заменить.
+- **Простой identity.** Если сервис входа лежит дольше 4 минут, места, брони и оплата отвечают `503`: истекают сервисные токены.
+
+Следующие шаги:
+
+| Направление | Что |
+|---|---|
+| Админка | Дашборд продаж, управление мероприятиями и залом, брони и возвраты, пользователи, сканер QR с камеры |
+| Афиша | Блок «Главное на неделе», фильтры по дате и жанру в интерфейсе, тарифы и карта на странице мероприятия |
+| Платформа | Реальный платёжный провайдер, SMTP, события через брокер сообщений (Outbox) |
+| Эксплуатация | Grafana и экспорт трасс, нагрузочное тестирование |
 
 ## Команда
 
-Разрабатывается командой Dev_lopers:
-- Рахимов Шахриёр ([@RahimovShaxriyor](https://github.com/RahimovShaxriyor)) — Tech Lead;
-- Кучкаров Жахонгир.
+Разрабатывается командой **Dev_lopers**:
+- Рахимов Шахриёр ([@RahimovShaxriyor](https://github.com/RahimovShaxriyor)) — Tech Lead
+- Кучкаров Жахонгир
+
+Фото мероприятий взяты с [Unsplash](https://unsplash.com) по Unsplash License, авторы перечислены в [frontend/public/images/events/CREDITS.md](frontend/public/images/events/CREDITS.md).
