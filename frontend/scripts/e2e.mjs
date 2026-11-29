@@ -87,12 +87,16 @@ async function findEventWithFreeSeats() {
  * otherwise): with E2E_ALLOW_ADMIN_RESET=1 (CI only) change it and change it back, so the value in .env keeps working.
  */
 async function adminAccessToken(email, password) {
-  const tokens = await api('/auth/login', { method: 'POST', body: { email, password } });
+  // the administrator is refused (stale password in .env, blocked): the caller may fall back; other errors fail the run
+  const tokens = await api('/auth/login', { method: 'POST', body: { email, password } }).catch((error) => {
+    throw Object.assign(error, { adminLogin: /^POST \/auth\/login: HTTP (401|403) /.test(error.message) });
+  });
   if (!tokens.mustChangePassword) {
     return tokens.accessToken;
   }
   if (process.env.E2E_ALLOW_ADMIN_RESET !== '1') {
-    throw new Error('The administrator must change the password first (on a throwaway system: E2E_ALLOW_ADMIN_RESET=1)');
+    const error = new Error('The administrator must change the password first (on a throwaway system: E2E_ALLOW_ADMIN_RESET=1)');
+    throw Object.assign(error, { adminLogin: true });
   }
   const changed = await api('/auth/change-password', {
     method: 'POST',
@@ -112,9 +116,7 @@ async function adminAccessToken(email, password) {
  * on them. It is cancelled at the end (cancelTestEvent), so it does not stay on the site.
  */
 async function createTestEvent(email, password, onCreated) {
-  const accessToken = await adminAccessToken(email, password).catch((error) => {
-    throw Object.assign(error, { adminLogin: true });
-  });
+  const accessToken = await adminAccessToken(email, password);
   const startsAt = new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString();
   const event = await api('/events', {
     method: 'POST',

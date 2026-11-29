@@ -106,15 +106,7 @@ public class PaymentConfirmationService {
             if (current.getStatus() == PaymentStatus.FAILED
                     && paymentRepository.markLateChargeRefundPending(id, result.providerReference(), now) == 1) {
                 if (current.isNeedsAttention() || current.getNextRetryAt() != null) {
-                    // The refund clears the flag and the retry time (so the job retries the refund); the booking
-                    // release that was given up or still pending stops here and must reach a person. Counted only
-                    // if it was not counted already when the release was given up.
-                    if (!current.isNeedsAttention()) {
-                        NEEDS_ATTENTION.increment();
-                    }
-                    log.error("NEEDS_ATTENTION payment={} booking={} status=FAILED reason=BOOKING_RELEASE_UNFINISHED"
-                            + " (previous reason {}), the late charge is refunded", id, current.getBookingId(),
-                            current.getFailureReason());
+                    releaseBeforeLateChargeRefund(current);
                 }
                 log.error("Payment {} was given up as FAILED but the provider charged it ({}): refunding",
                         id, result.providerReference());
@@ -205,6 +197,25 @@ public class PaymentConfirmationService {
     }
 
     /** FAILED payment: unbind it from the booking so the booking can be paid again, cancelled or expire. */
+    /**
+     * The booking release of the FAILED payment was still due (or given up), but the payment now leaves FAILED, so
+     * the job will not release it any more: one more try now; if booking-service still refuses, a person must do it.
+     * Releasing twice is harmless (nothing to release = done).
+     */
+    private void releaseBeforeLateChargeRefund(Payment failed) {
+        try {
+            bookingClient.releasePayment(failed.getBookingId(), failed.getId());
+        } catch (NotFoundException | ConflictException e) {
+            // no such booking or nothing to release: done
+        } catch (ApiException e) {
+            if (!failed.isNeedsAttention()) { // a release given up before was counted then
+                NEEDS_ATTENTION.increment();
+            }
+            log.error("NEEDS_ATTENTION payment={} booking={} status=FAILED reason=BOOKING_RELEASE_UNFINISHED ({}),"
+                    + " the late charge is refunded", failed.getId(), failed.getBookingId(), e.getCode());
+        }
+    }
+
     public Payment releaseBooking(Payment payment) {
         Long id = payment.getId();
         try {

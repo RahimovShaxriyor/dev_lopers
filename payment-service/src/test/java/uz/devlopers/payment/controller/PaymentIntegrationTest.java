@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
@@ -315,6 +316,27 @@ class PaymentIntegrationTest {
         assertThat(result.getStatus()).isEqualTo(PaymentStatus.REFUNDED);
         assertThat(result.getFailureReason()).isEqualTo("LATE_CHARGE");
         verify(paymentProvider).refund("mock_late", 15_000_000L, "UZS", PaymentProvider.refundKey(paymentId));
+    }
+
+    @Test
+    void lateChargeWhileTheBookingReleaseIsStillDueReleasesItAndRefunds() throws Exception {
+        doThrow(new IllegalStateException("connection refused"))
+                .when(paymentProvider).charge(anyLong(), anyString(), anyString(), anyString());
+        doThrow(new ServiceUnavailableException("BOOKING_SERVICE_UNAVAILABLE", "down"))
+                .when(bookingClient).releasePayment(eq(bookingId), anyLong());
+        pay(UUID.randomUUID().toString(), USER, bookingId, "tok_success");
+        long paymentId = paymentIdForBooking();
+        jdbcTemplate.update("update payments set created_at = created_at - interval '11 minutes' where id = ?",
+                paymentId);
+        runRecoveryJob(); // FAILED, the release failed and is due again later
+        assertThat(payment(paymentId).getNextRetryAt()).isNotNull();
+
+        doNothing().when(bookingClient).releasePayment(eq(bookingId), anyLong());
+        Payment result = paymentConfirmationService.applyChargeResult(payment(paymentId),
+                PaymentProvider.ChargeResult.success("mock_late"));
+
+        assertThat(result.getStatus()).isEqualTo(PaymentStatus.REFUNDED);
+        verify(bookingClient, atLeast(2)).releasePayment(bookingId, paymentId); // released before the refund
     }
 
     @Test

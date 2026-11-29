@@ -19,8 +19,6 @@ class LocalTokenBuckets {
     static final int MAX_KEYS = 100_000;
     static final String OVERFLOW = "overflow";
     static final long SWEEP_INTERVAL_MILLIS = 1_000;
-    /** `now` is read before the bucket lock, so another thread may see a slightly older time; only more is a step. */
-    static final long CLOCK_STEP_BACK_MILLIS = 1_000;
 
     private final double replenishPerSecond;
     private final double capacity;
@@ -40,9 +38,7 @@ class LocalTokenBuckets {
         String bucketKey = key;
         if (buckets.size() >= MAX_KEYS && !buckets.containsKey(key)) {
             long last = lastSweep.get();
-            // the wall clock may step back (more than a stale read of another thread, which is a few ms)
-            boolean due = now - last >= SWEEP_INTERVAL_MILLIS || last - now > CLOCK_STEP_BACK_MILLIS;
-            if (due && lastSweep.compareAndSet(last, now)) {
+            if (now - last >= SWEEP_INTERVAL_MILLIS && lastSweep.compareAndSet(last, now)) {
                 buckets.values().removeIf(bucket -> bucket.isFull(now));
             }
             if (buckets.size() >= MAX_KEYS) {
@@ -84,8 +80,6 @@ class LocalTokenBuckets {
             if (now > updatedAt) {
                 tokens = Math.min(capacity, tokens + (now - updatedAt) / 1000.0 * replenishPerSecond);
                 updatedAt = now;
-            } else if (updatedAt - now > CLOCK_STEP_BACK_MILLIS) {
-                updatedAt = now; // the wall clock stepped back: count from here instead of waiting for it to catch up
             }
         }
     }
