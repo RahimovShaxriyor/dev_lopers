@@ -81,6 +81,8 @@ class LocalTokenBuckets {
             if (now > updatedAt) {
                 tokens = Math.min(capacity, tokens + (now - updatedAt) / 1000.0 * replenishPerSecond);
                 updatedAt = now;
+            } else if (now < updatedAt) {
+                updatedAt = now; // the wall clock stepped back: count from here instead of waiting for it to catch up
             }
         }
     }

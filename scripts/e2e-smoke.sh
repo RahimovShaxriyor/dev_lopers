@@ -27,19 +27,27 @@ CREATED_EVENTS=() # published by this run: cancelled on exit, so test events nev
 
 # Cancel this run's events that are still PUBLISHED (also after a failed check); cancelling refunds their bookings.
 cleanup() {
-  local exit_code=$? token="${ADMIN:-${ORGANIZER:-}}" id code cancelled=0 left=()
-  if [[ -n "$token" ]]; then
-    for id in ${CREATED_EVENTS[@]+"${CREATED_EVENTS[@]}"}; do
+  local exit_code=$? token id code state cancelled=0 left=()
+  set +e # a failing call must not end the cleanup early
+  if (( ${#CREATED_EVENTS[@]} > 0 )); then
+    # a fresh admin token: the one from the start of the run may have expired (15 min)
+    token=$(curl -s -X POST "$BASE_URL/api/auth/login" -H 'Content-Type: application/json' \
+      -d "$(jq -nc --arg e "${ADMIN_EMAIL:-}" --arg p "${ADMIN_PASSWORD:-}" '{email: $e, password: $p}')" | jq -r '.accessToken // empty')
+    token="${token:-${ADMIN:-${ORGANIZER:-}}}"
+    for id in "${CREATED_EVENTS[@]}"; do
       code=$(curl -s -o "$TMP_DIR/cleanup" -w '%{http_code}' "$BASE_URL/api/events/$id" -H "Authorization: Bearer $token")
-      [[ "$code" == 200 && "$(jq -r .status "$TMP_DIR/cleanup")" != PUBLISHED ]] && continue
-      [[ "$code" == 200 ]] && code=$(curl -s -o "$TMP_DIR/cleanup-put" -w '%{http_code}' -X PUT "$BASE_URL/api/events/$id" \
-        -H 'Content-Type: application/json' -H "Authorization: Bearer $token" \
-        -d "$(jq -c '{title, description, venue, startsAt, status: "CANCELLED"}' "$TMP_DIR/cleanup")")
-      if [[ "$code" == 200 ]]; then cancelled=$((cancelled + 1)); else left+=("$id (HTTP $code)"); fi
+      state=$(jq -r '.status // empty' "$TMP_DIR/cleanup" 2>/dev/null)
+      [[ "$code" == 200 && -n "$state" && "$state" != PUBLISHED ]] && continue
+      if [[ "$code" == 200 && "$state" == PUBLISHED ]]; then
+        code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE_URL/api/events/$id" \
+          -H 'Content-Type: application/json' -H "Authorization: Bearer $token" \
+          -d "$(jq -c '{title, description, venue, startsAt, status: "CANCELLED"}' "$TMP_DIR/cleanup")")
+      fi
+      if [[ "$code" == 200 && "$state" == PUBLISHED ]]; then cancelled=$((cancelled + 1)); else left+=("$id (HTTP $code)"); fi
     done
     echo "Cleanup: $cancelled test event(s) of this run cancelled"
     if (( ${#left[@]} > 0 )); then
-      echo "Cleanup FAILED, still published: ${left[*]} (run ./scripts/cleanup-test-events.sh)"
+      echo "Cleanup FAILED, maybe still published: ${left[*]} (run ./scripts/cleanup-test-events.sh)"
       (( exit_code != 0 )) || exit_code=1
     fi
   fi

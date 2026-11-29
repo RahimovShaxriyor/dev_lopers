@@ -105,6 +105,14 @@ public class PaymentConfirmationService {
             Payment current = reload(id);
             if (current.getStatus() == PaymentStatus.FAILED
                     && paymentRepository.markLateChargeRefundPending(id, result.providerReference(), now) == 1) {
+                if (current.isNeedsAttention()) {
+                    // the refund clears the flag (so the job retries it); the booking release that was given up
+                    // before stays unfinished and must still reach a person
+                    NEEDS_ATTENTION.increment();
+                    log.error("NEEDS_ATTENTION payment={} booking={} status=FAILED reason=BOOKING_RELEASE_UNFINISHED"
+                            + " (previous reason {}), the late charge is refunded", id, current.getBookingId(),
+                            current.getFailureReason());
+                }
                 log.error("Payment {} was given up as FAILED but the provider charged it ({}): refunding",
                         id, result.providerReference());
                 return refund(reload(id));

@@ -23,7 +23,7 @@ ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(env_value IDENTITY_ADMIN_PASSWORD)}"
 [[ -n "$ADMIN_EMAIL" && -n "$ADMIN_PASSWORD" ]] || { echo "Set ADMIN_EMAIL and ADMIN_PASSWORD"; exit 1; }
 
 status=$(curl -s -o "$TMP_DIR/login" -w '%{http_code}' -X POST "$BASE_URL/api/auth/login" -H 'Content-Type: application/json' \
-  -d "$(jq -nc --arg e "$ADMIN_EMAIL" --arg p "$ADMIN_PASSWORD" '{email: $e, password: $p}')")
+  -d "$(jq -nc --arg e "$ADMIN_EMAIL" --arg p "$ADMIN_PASSWORD" '{email: $e, password: $p}')") || true # 000 = no connection
 [[ "$status" == 200 ]] || { echo "admin login: HTTP $status $(cat "$TMP_DIR/login")"; exit 1; }
 TOKEN=$(jq -r .accessToken "$TMP_DIR/login")
 
@@ -32,7 +32,7 @@ TOKEN=$(jq -r .accessToken "$TMP_DIR/login")
 page=0
 while :; do
   status=$(curl -s -o "$TMP_DIR/page" -w '%{http_code}' "$BASE_URL/api/events?status=PUBLISHED&page=$page&size=100" \
-    -H "Authorization: Bearer $TOKEN")
+    -H "Authorization: Bearer $TOKEN") || true
   [[ "$status" == 200 ]] || { echo "list events: HTTP $status $(cat "$TMP_DIR/page")"; exit 1; }
   jq -c --arg re "$TITLES" '.items[] | select(.title | test($re))' "$TMP_DIR/page" >> "$TMP_DIR/found"
   (( page + 1 >= $(jq -r .totalPages "$TMP_DIR/page") )) && break
@@ -49,7 +49,7 @@ while IFS= read -r event; do
     continue
   fi
   status=$(curl -s -o "$TMP_DIR/put" -w '%{http_code}' -X PUT "$BASE_URL/api/events/$id" -H 'Content-Type: application/json' \
-    -H "Authorization: Bearer $TOKEN" -d "$(jq -c '{title, description, venue, startsAt, status: "CANCELLED"}' <<< "$event")")
+    -H "Authorization: Bearer $TOKEN" -d "$(jq -c '{title, description, venue, startsAt, status: "CANCELLED"}' <<< "$event")") || true
   if [[ "$status" == 200 ]]; then
     echo "cancelled #$id $(jq -r .title <<< "$event")"
     cancelled=$((cancelled + 1))

@@ -82,6 +82,8 @@ async function findEventWithFreeSeats() {
   return null;
 }
 
+const ADMIN_MUST_CHANGE_PASSWORD = 'The administrator must change the password first';
+
 /**
  * A fresh system (CI) makes the first administrator change the password from .env first (403 PASSWORD_CHANGE_REQUIRED
  * otherwise): with E2E_ALLOW_ADMIN_RESET=1 (CI only) change it and change it back, so the value in .env keeps working.
@@ -92,7 +94,7 @@ async function adminAccessToken(email, password) {
     return tokens.accessToken;
   }
   if (process.env.E2E_ALLOW_ADMIN_RESET !== '1') {
-    throw new Error('The administrator must change the password first (on a throwaway system: E2E_ALLOW_ADMIN_RESET=1)');
+    throw new Error(`${ADMIN_MUST_CHANGE_PASSWORD} (on a throwaway system: E2E_ALLOW_ADMIN_RESET=1)`);
   }
   const changed = await api('/auth/change-password', {
     method: 'POST',
@@ -186,7 +188,10 @@ try {
     eventId = await createTestEvent(admin.email, admin.password, (id) => {
       testEventId = id;
     }).catch((error) => {
-      // e.g. a fresh administrator that must change the password: buy in an existing event as before
+      // only a fresh administrator that must change the password: buy in an existing event as before
+      if (!error.message.startsWith(ADMIN_MUST_CHANGE_PASSWORD)) {
+        throw error;
+      }
       console.log(`    (no own test event: ${error.message})`);
       return null;
     });
