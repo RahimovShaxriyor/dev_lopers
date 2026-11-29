@@ -3,7 +3,7 @@
 //   docker compose up -d --build --wait            # whole system, site on http://localhost:3000
 //   node scripts/e2e.mjs [baseUrl]                  # default http://localhost:3000
 //
-// It registers a new user and buys tickets through the UI:
+// It registers a new user and buys tickets through the UI (in its own event, cancelled at the end):
 //   home -> event -> seats -> sign up -> reserve -> declined test card -> successful test card -> QR tickets
 //   -> ticket page -> account (my tickets, my bookings, refund, change password) -> log out -> log in again.
 // It also opens the home page at 1440/768/390 px, without WebGL and with reduced motion, and fails on console
@@ -107,12 +107,11 @@ async function adminAccessToken(email, password) {
   return back.accessToken;
 }
 
-/** A published event with 6 seats, created by the administrator (repeated runs use up the demo seats). */
-async function createTestEvent() {
-  const { email, password } = adminCredentials();
-  if (!email || !password) {
-    throw new Error('No event with free seats and no admin credentials (ADMIN_EMAIL / ADMIN_PASSWORD)');
-  }
+/**
+ * A published event with 6 seats, created by the administrator, so the run neither uses up the demo seats nor depends
+ * on them. It is cancelled at the end (cancelTestEvent), so it does not stay on the site.
+ */
+async function createTestEvent(email, password) {
   const accessToken = await adminAccessToken(email, password);
   const startsAt = new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString();
   const event = await api('/events', {
@@ -128,7 +127,21 @@ async function createTestEvent() {
       seats: [1, 2, 3, 4, 5, 6].map((seatNumber) => ({ rowLabel: 'A', seatNumber, priceMinor: 12_000_000 })),
     },
   });
-  return event.id;
+  return { id: event.id, accessToken };
+}
+
+/** Cancels the run's event (its paid bookings are refunded by booking-service like after any cancellation). */
+async function cancelTestEvent({ id, accessToken }) {
+  const event = await api(`/events/${id}`, { token: accessToken });
+  if (event.status !== 'PUBLISHED') {
+    return;
+  }
+  const { title, description, venue, startsAt } = event;
+  await api(`/events/${id}`, {
+    method: 'PUT',
+    token: accessToken,
+    body: { title, description, venue, startsAt, status: 'CANCELLED' },
+  });
 }
 
 function step(name) {
@@ -136,6 +149,7 @@ function step(name) {
 }
 
 const browser = await chromium.launch({ executablePath: CHROME, args: GPU_ARGS });
+let testEvent = null;
 try {
   // ---------- layouts ----------
   for (const viewport of [
@@ -160,10 +174,17 @@ try {
   watch(page, 'purchase');
   await page.goto(BASE, { waitUntil: 'networkidle' });
 
-  step('open an event with free seats (created through the API if there is none)');
-  let eventId = await findEventWithFreeSeats();
-  if (eventId === null) {
-    eventId = await createTestEvent();
+  step('open an event with free seats (its own one when admin credentials are known)');
+  const admin = adminCredentials();
+  let eventId;
+  if (admin.email && admin.password) {
+    testEvent = await createTestEvent(admin.email, admin.password);
+    eventId = testEvent.id;
+  } else {
+    eventId = await findEventWithFreeSeats();
+    if (eventId === null) {
+      throw new Error('No event with free seats and no admin credentials (ADMIN_EMAIL / ADMIN_PASSWORD)');
+    }
   }
   await page.goto(`${BASE}/events/${eventId}`, { waitUntil: 'networkidle' });
   await page.screenshot({ path: `${OUT}event.png` });
@@ -300,6 +321,9 @@ try {
   await noWebgl.close();
 } finally {
   await browser.close();
+  if (testEvent) {
+    await cancelTestEvent(testEvent).catch((error) => problems.push(`cleanup: test event ${testEvent.id}: ${error.message}`));
+  }
 }
 
 console.log(problems.length === 0 ? 'E2E: no problems' : `E2E: ${problems.length} problems`);

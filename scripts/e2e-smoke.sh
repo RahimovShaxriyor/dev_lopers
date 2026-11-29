@@ -17,12 +17,31 @@
 #           paid ones refunded, the 11th unpaid seat refused), account protection (block/unblock, lockout after
 #           5 wrong passwords with the same answer for an unknown e-mail, common password, change-password ends
 #           other sessions, audit log), the forced password change of a fresh first administrator, X-Request-Id
-#           and the login rate limit.
+#           and the login rate limit. On exit (also after a failure) it cancels the events it published, so they
+#           do not stay on the site; old leftovers: ./scripts/cleanup-test-events.sh.
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+CREATED_EVENTS=() # published by this run: cancelled on exit, so test events never stay on the live site
+
+# Cancel this run's events that are still PUBLISHED (also after a failed check); cancelling refunds their bookings.
+cleanup() {
+  local token="${ADMIN:-${ORGANIZER:-}}" id cancelled=0
+  if [[ -n "$token" ]]; then
+    for id in ${CREATED_EVENTS[@]+"${CREATED_EVENTS[@]}"}; do
+      curl -s -o "$TMP_DIR/cleanup" "$BASE_URL/api/events/$id" -H "Authorization: Bearer $token" || continue
+      [[ "$(jq -r .status "$TMP_DIR/cleanup" 2>/dev/null)" == PUBLISHED ]] || continue
+      [[ "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE_URL/api/events/$id" -H 'Content-Type: application/json' \
+        -H "Authorization: Bearer $token" \
+        -d "$(jq -c '{title, description, venue, startsAt, status: "CANCELLED"}' "$TMP_DIR/cleanup")")" == 200 ]] \
+        && cancelled=$((cancelled + 1))
+    done
+    echo "Cleanup: $cancelled test event(s) of this run cancelled"
+  fi
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
 
 env_value() { # read KEY from ./.env without executing the file
   [[ -f .env ]] && grep -E "^$1=" .env | tail -1 | cut -d= -f2- || true
@@ -122,7 +141,7 @@ status=$(request POST /api/events "$event_body" "$ALICE")
 expect_eq 403 "$status" "a USER cannot create events"
 status=$(request POST /api/events "$event_body" "$ORGANIZER")
 expect_eq 201 "$status" "event created by the organizer"
-EVENT_ID=$(body | jq -r .id)
+EVENT_ID=$(body | jq -r .id); CREATED_EVENTS+=("$EVENT_ID")
 status=$(request PUT "/api/events/$EVENT_ID" "${event_body/Smoke Test Concert/Hijacked}" "$ORGANIZER2")
 expect_eq 404 "$status" "another organizer cannot change the event"
 expect_eq EVENT_NOT_FOUND "$(body | jq -r .code)" "error code"
@@ -139,7 +158,7 @@ expect_eq 200 "$status" "an admin can change any event"
 echo "1b. Draft is visible only to its organizer"
 status=$(request POST /api/events "${event_body/\"PUBLISHED\"/\"DRAFT\"}" "$ORGANIZER")
 expect_eq 201 "$status" "draft created"
-DRAFT_ID=$(body | jq -r .id)
+DRAFT_ID=$(body | jq -r .id); CREATED_EVENTS+=("$DRAFT_ID")
 status=$(request GET "/api/events/$DRAFT_ID")
 expect_eq 404 "$status" "anonymous visitor does not see the draft"
 status=$(request GET "/api/events/$DRAFT_ID" "" "$ORGANIZER2")
@@ -345,7 +364,7 @@ expect_eq 401 "$status" "after theft the whole token family is revoked"
 echo "13. Event cancellation: unpaid bookings cancelled, paid ones refunded, at most 10 unpaid seats per user"
 status=$(request POST /api/events "${event_body/Smoke Test Concert/Smoke Cancelled}" "$ORGANIZER")
 expect_eq 201 "$status" "event to cancel created"
-CANCEL_EVENT=$(body | jq -r .id)
+CANCEL_EVENT=$(body | jq -r .id); CREATED_EVENTS+=("$CANCEL_EVENT")
 cancel_seats=$(seq 1 12 | jq -sc 'map({rowLabel: "C", seatNumber: ., priceMinor: 5000000})')
 status=$(request POST /api/seats "{\"eventId\":$CANCEL_EVENT,\"seats\":$cancel_seats}" "$ORGANIZER")
 expect_eq 201 "$status" "12 seats created"

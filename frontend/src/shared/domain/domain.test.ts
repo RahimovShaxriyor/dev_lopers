@@ -3,7 +3,7 @@ import type { EventDto, SeatDto } from '../../api/types';
 import { safeNext } from '../../auth/safeNext';
 import { formatDate, formatMoney, formatTime } from './format';
 import { paletteFor } from './palette';
-import { filterEvents } from './search';
+import { filterEvents, upcomingEvents } from './search';
 import { groupByRow, MAX_SEATS_PER_ORDER, priceTiers, tierRank, toggleSeat, totalPrice } from './seating';
 
 const seat = (id: number, row: string, number: number, priceMinor: number, status: SeatDto['status'] = 'AVAILABLE'): SeatDto => ({
@@ -64,6 +64,16 @@ describe('search and palette', () => {
     expect(filterEvents(events, ' jazz ').map((item) => item.id)).toEqual([2]);
     expect(filterEvents(events, 'grand').map((item) => item.id)).toEqual([1]);
     expect(filterEvents(events, 'nothing')).toEqual([]);
+  });
+
+  it('offers only published events that have not started yet', () => {
+    const now = Date.parse('2027-04-01T00:00:00Z');
+    const list = [
+      ...events,
+      event(3, 'Started', 'Hall', '2027-03-31T23:00:00Z'),
+      { ...event(4, 'Cancelled', 'Hall', '2027-05-01T00:00:00Z'), status: 'CANCELLED' as const },
+    ];
+    expect(upcomingEvents(list, now).map((item) => item.id)).toEqual([2]);
   });
 
   it('gives every event a stable palette', () => {

@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import type { EventDto } from '../api/types';
 import { dateParts, formatTime } from '../shared/domain/format';
 import { paletteFor } from '../shared/domain/palette';
-import { filterEvents } from '../shared/domain/search';
+import { filterEvents, upcomingEvents } from '../shared/domain/search';
 import { useEvents } from '../shared/hooks/useApiData';
 import { useDocumentTitle } from '../shared/hooks/usePageChrome';
 import { useI18n } from '../shared/i18n/context';
@@ -20,7 +20,7 @@ export function HomePage() {
   const [text, setText] = useState('');
   useDocumentTitle(`Chipta — ${t('nav.events')}`);
 
-  const all = useMemo(() => (events.status === 'success' ? filterEvents(events.data, '') : []), [events]);
+  const all = useMemo(() => (events.status === 'success' ? filterEvents(upcomingEvents(events.data), '') : []), [events]);
   const results = useMemo(() => filterEvents(all, text), [all, text]);
 
   return (
