@@ -79,6 +79,12 @@ describe('formatting', () => {
     expect(formatMoney(15_000_000, 'uz').replace(/\s/g, ' ')).toBe('150 000 soʻm');
   });
 
+  it('shows another currency from the API with its own symbol and minor units', () => {
+    expect(formatMoney(12_345, 'en', 'USD')).toBe('US$123.45');
+    expect(formatMoney(15_000_000, 'en', 'UZS')).toBe('UZS 150,000');
+    expect(formatMoney(500, 'en', 'not-a-code')).toBe('UZS 5');
+  });
+
   it('shows Tashkent time whatever the computer time zone is', () => {
     expect(formatTime('2027-03-14T14:00:00Z', 'en')).toBe('19:00');
     expect(formatDate('2027-03-14T20:30:00Z', 'en')).toContain('15');

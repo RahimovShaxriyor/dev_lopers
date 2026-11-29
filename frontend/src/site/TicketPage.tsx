@@ -4,7 +4,7 @@ import { api } from '../api/endpoints';
 import { useAsync } from '../shared/hooks/useAsync';
 import { useDocumentTitle } from '../shared/hooks/usePageChrome';
 import { useI18n } from '../shared/i18n/context';
-import { TicketCard } from './CheckoutPage';
+import { TicketCard } from './TicketCard';
 import styles from './Site.module.css';
 import { ErrorPanel, Loading, PageShell } from './States';
 

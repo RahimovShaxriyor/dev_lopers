@@ -12,8 +12,20 @@ const CURRENCY: Record<Locale, (amount: string) => string> = {
   en: (amount) => `UZS ${amount}`,
 };
 
-/** 15_000_000 tiyin -> "150 000 so'm". Prices are whole so'm, so the tiyin part is never shown. */
-export function formatMoney(minor: number, locale: Locale): string {
+/**
+ * 15_000_000 tiyin -> "150 000 so'm". Prices in UZS are whole so'm, so the tiyin part is never shown.
+ * Another currency from the API (ISO 4217 code) is shown by Intl with its own symbol and minor units.
+ */
+export function formatMoney(minor: number, locale: Locale, currency = 'UZS'): string {
+  if (currency !== 'UZS') {
+    try {
+      const format = new Intl.NumberFormat(INTL_LOCALE[locale], { style: 'currency', currency });
+      const digits = format.resolvedOptions().maximumFractionDigits ?? 2;
+      return format.format(minor / 10 ** digits);
+    } catch {
+      // not a valid currency code: show it like UZS rather than break the page
+    }
+  }
   const sum = Math.trunc(minor / 100);
   const amount = new Intl.NumberFormat(INTL_LOCALE[locale], { maximumFractionDigits: 0 }).format(sum);
   return CURRENCY[locale](amount);

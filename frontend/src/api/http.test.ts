@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './ApiError';
-import { hasAccessToken, onSessionChange, request, setAccessToken } from './http';
+import { isBookingDto } from './guards';
+import { hasAccessToken, onSessionChange, refreshSession, request, setAccessToken } from './http';
 
 type Reply = { status: number; body?: unknown };
 
@@ -106,5 +107,78 @@ describe('http client', () => {
     const calls = fakeBackend({ '/events/1': [{ status: 401 }] });
     await expect(request('/events/1')).rejects.toMatchObject({ status: 401 });
     expect(calls).toHaveLength(1);
+  });
+  it('throws away a refresh that finished after a newer login (token generation)', async () => {
+    setAccessToken('old');
+    let answerRefresh: (response: Response) => void = () => undefined;
+    const seen: (string | undefined)[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith('/auth/refresh')) {
+          return new Promise<Response>((resolve) => (answerRefresh = resolve));
+        }
+        seen.push((init.headers as Record<string, string>).Authorization);
+        return new Response(JSON.stringify({ id: 1 }), { status: 200 });
+      }),
+    );
+    const refresh = refreshSession();
+    setAccessToken('from-login'); // the visitor logged in while the refresh was running
+    answerRefresh(new Response(JSON.stringify({ accessToken: 'stale', expiresIn: 900 }), { status: 200 }));
+    await expect(refresh).resolves.toBe(true);
+    await request('/me');
+    expect(seen).toEqual(['Bearer from-login']);
+  });
+
+  it('a failed refresh from an older generation does not end the newer session', async () => {
+    setAccessToken('old');
+    let answerRefresh: (response: Response) => void = () => undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Promise<Response>((resolve) => (answerRefresh = resolve))),
+    );
+    const listener = vi.fn();
+    const unsubscribe = onSessionChange(listener);
+    const refresh = refreshSession();
+    setAccessToken('from-login');
+    answerRefresh(new Response(JSON.stringify({ code: 'INVALID_REFRESH_TOKEN' }), { status: 401 }));
+    await refresh;
+    expect(hasAccessToken()).toBe(true);
+    expect(listener).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it('repeats a 401 call with the token that replaced its own instead of refreshing again', async () => {
+    setAccessToken('old');
+    const calls: { path: string; auth?: string }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        const auth = (init.headers as Record<string, string>).Authorization;
+        calls.push({ path: url.replace('/api', ''), auth });
+        if (auth === 'Bearer old') {
+          setAccessToken('newer'); // another call refreshed while this one was on its way
+          return new Response(JSON.stringify({ code: 'INVALID_TOKEN' }), { status: 401 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }),
+    );
+    await expect(request('/bookings')).resolves.toEqual({ ok: true });
+    expect(calls).toEqual([
+      { path: '/bookings', auth: 'Bearer old' },
+      { path: '/bookings', auth: 'Bearer newer' },
+    ]);
+  });
+
+  it('turns an empty or malformed 2xx body into UNEXPECTED_RESPONSE', async () => {
+    fakeBackend({
+      '/bookings/1': [{ status: 200 }, { status: 200, body: { id: 'x' } }],
+      '/auth/refresh': [{ status: 200, body: { expiresIn: 900 } }],
+    });
+    await expect(request('/bookings/1', { guard: isBookingDto })).rejects.toMatchObject({ code: 'UNEXPECTED_RESPONSE' });
+    await expect(request('/bookings/1', { guard: isBookingDto })).rejects.toMatchObject({ code: 'UNEXPECTED_RESPONSE' });
+    setAccessToken('old');
+    await expect(refreshSession()).resolves.toBe(false); // a refresh answer without a token keeps the session as it is
+    expect(hasAccessToken()).toBe(true);
   });
 });

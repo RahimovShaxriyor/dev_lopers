@@ -1,39 +1,56 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api/endpoints';
 import { onSessionChange, refreshSession, setAccessToken } from '../api/http';
+import type { TokenDto } from '../api/types';
+import { clearCheckoutStorage } from '../shared/booking/checkoutStore';
 import { AuthContext, type Auth, type Session } from './context';
 
 /**
  * Login state of the site. When the page opens, the HttpOnly refresh cookie (if any) is exchanged for
  * an access token, so a returning visitor stays logged in without storing tokens in JavaScript.
+ *
+ * Every login, logout and password change starts a new <i>version</i> of the session: an answer that belongs to an
+ * older version (for example the start-up check finishing after the visitor already logged in) is thrown away.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session>({ status: 'checking' });
+  const version = useRef(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const started = version.current;
+    const current = () => started === version.current;
     refreshSession()
-      .then((ok) => (ok ? api.me() : null))
+      .then((ok) => (ok && current() ? api.me() : null))
       .then(
-        (user) => !cancelled && setSession(user ? { status: 'signedIn', user } : { status: 'signedOut' }),
-        () => !cancelled && setSession({ status: 'signedOut' }),
+        (user) => current() && setSession(user ? { status: 'signedIn', user } : { status: 'signedOut' }),
+        () => current() && setSession({ status: 'signedOut' }),
       );
     const unsubscribe = onSessionChange((signedIn) => {
       if (!signedIn) {
+        version.current += 1;
         setSession({ status: 'signedOut' });
       }
     });
     return () => {
-      cancelled = true;
+      version.current += 1; // StrictMode runs this effect twice: the first check must not win
       unsubscribe();
     };
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const tokens = await api.login(email, password);
+  /** Uses new tokens and loads the user; applied only if nothing newer happened meanwhile. */
+  const start = useCallback(async (tokens: TokenDto) => {
+    const mine = ++version.current;
     setAccessToken(tokens.accessToken);
-    setSession({ status: 'signedIn', user: await api.me() });
+    const user = await api.me();
+    if (mine === version.current) {
+      setSession({
+        status: 'signedIn',
+        user: { ...user, mustChangePassword: user.mustChangePassword ?? tokens.mustChangePassword ?? false },
+      });
+    }
   }, []);
+
+  const login = useCallback(async (email: string, password: string) => start(await api.login(email, password)), [start]);
 
   const register = useCallback(
     async (email: string, password: string) => {
@@ -43,16 +60,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [login],
   );
 
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => start(await api.changePassword(currentPassword, newPassword)),
+    [start],
+  );
+
   const logout = useCallback(async () => {
+    version.current += 1;
+    // the visitor is logged out on this device at once, even if the server cannot be reached
+    setAccessToken(null);
+    setSession({ status: 'signedOut' });
+    clearCheckoutStorage();
     try {
       await api.logout();
-    } finally {
-      // even if the server cannot be reached, the visitor is logged out on this device
-      setAccessToken(null);
-      setSession({ status: 'signedOut' });
+    } catch {
+      // the refresh cookie stays until it expires; nothing else to do here
     }
   }, []);
 
-  const value = useMemo<Auth>(() => ({ session, login, register, logout }), [session, login, register, logout]);
+  const value = useMemo<Auth>(
+    () => ({ session, login, register, logout, changePassword }),
+    [session, login, register, logout, changePassword],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

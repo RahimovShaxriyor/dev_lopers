@@ -1,8 +1,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { readStorage, writeStorage } from '../storage';
+import { SELECTION_KEY as STORAGE_KEY } from './checkoutStore';
 import { BookingContext, type Booking } from './context';
-
-const STORAGE_KEY = 'chipta.demo.booking';
 
 interface StoredSelection {
   eventId: number;

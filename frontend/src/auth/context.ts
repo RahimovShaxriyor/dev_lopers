@@ -11,7 +11,15 @@ export interface Auth {
   session: Session;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string) => Promise<void>;
+  /** Never fails: if the server cannot be reached, the visitor is still logged out on this device. */
   logout: () => Promise<void>;
+  /** Changes the password and keeps this session with the new tokens (other sessions end). */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+}
+
+/** The first administrator must replace the password from .env before anything else (403 PASSWORD_CHANGE_REQUIRED). */
+export function mustChangePassword(session: Session): boolean {
+  return session.status === 'signedIn' && session.user.mustChangePassword === true;
 }
 
 export const AuthContext = createContext<Auth | null>(null);

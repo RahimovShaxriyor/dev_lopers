@@ -56,12 +56,22 @@ export interface BookingDto {
   createdAt?: string;
 }
 
+/** PENDING: the provider's answer is not known yet (the backend asks it again by itself). */
+export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUND_PENDING' | 'REFUNDED';
+
 export interface PaymentDto {
   id: number;
   bookingId: number;
   amountMinor: number;
+  /** Optional: older backends do not send it. */
+  currency?: string;
   /** REFUND_PENDING: the seat could not be kept, the refund is being retried by the backend. */
-  status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUND_PENDING' | 'REFUNDED';
+  status: PaymentStatus;
+  /**
+   * Why a payment FAILED (or was refunded): CARD_DECLINED from the provider; BOOKING_EXPIRED, BOOKING_NOT_PAYABLE,
+   * EVENT_NOT_BOOKABLE, BOOKING_SERVICE_UNAVAILABLE... when booking-service refused or could not be asked before the
+   * charge (nothing was charged); PROVIDER_NO_ANSWER when the provider never got the charge; LATE_CHARGE.
+   */
   failureReason: string | null;
   bookingConfirmed: boolean;
   /** The backend stopped retrying this payment; support has to look at it. */

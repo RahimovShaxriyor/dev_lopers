@@ -1,5 +1,5 @@
 import { ApiError } from './ApiError';
-import type { TokenDto } from './types';
+import { isTokenDto } from './guards';
 
 /**
  * The only place that talks HTTP to the backend.
@@ -9,6 +9,9 @@ import type { TokenDto } from './types';
  *       identity-service: JavaScript never sees it (header X-Refresh-Mode: cookie).</li>
  *   <li>If an authenticated call gets 401, the session is refreshed once and the call is repeated.
  *       Parallel calls share one refresh request.</li>
+ *   <li>Every change of the token (login, logout, refresh, password change) starts a new <i>generation</i>.
+ *       A refresh that started in an older generation never overwrites a newer token, and a call whose token was
+ *       already replaced while it ran is just repeated with the new token instead of refreshing again.</li>
  * </ul>
  */
 const API_BASE = '/api';
@@ -18,6 +21,7 @@ const TIMEOUT_MS = 20_000;
 export const SLOW_TIMEOUT_MS = 45_000;
 
 let accessToken: string | null = null;
+let tokenGeneration = 0;
 let refreshing: Promise<boolean> | null = null;
 /** Server time minus device time, from the Date header: hold timers must not trust the device clock. */
 let serverClockOffsetMs = 0;
@@ -30,6 +34,7 @@ const sessionListeners = new Set<(signedIn: boolean) => void>();
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
+  tokenGeneration += 1;
 }
 
 export function hasAccessToken(): boolean {
@@ -42,7 +47,10 @@ export function onSessionChange(listener: (signedIn: boolean) => void): () => vo
   return () => sessionListeners.delete(listener);
 }
 
-export interface RequestOptions {
+/** Checks the shape of a successful answer; a wrong or empty body becomes an ApiError instead of a crash later. */
+export type Guard<T> = (value: unknown) => value is T;
+
+export interface RequestOptions<T = unknown> {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
   headers?: Record<string, string>;
@@ -51,38 +59,55 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** Default 20 s; payments and refunds use SLOW_TIMEOUT_MS. */
   timeoutMs?: number;
+  /** Checks the body of a 2xx answer. Without it any non-empty JSON body is accepted. */
+  guard?: Guard<T>;
 }
 
-export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestOptions<T> = {}): Promise<T> {
   const auth = options.auth ?? true;
-  const response = await send(path, options, auth);
-  if (response.status === 401 && auth && accessToken !== null) {
+  const usedToken = auth ? accessToken : null;
+  const response = await send(path, options, usedToken);
+  if (response.status === 401 && usedToken !== null && accessToken !== null) {
+    if (accessToken !== usedToken) {
+      // another call already refreshed (or the visitor logged in again) while this one ran: just repeat it
+      return parse(await send(path, options, accessToken), options.guard);
+    }
     if (await refreshSession()) {
-      return parse<T>(await send(path, options, true));
+      return parse(await send(path, options, accessToken), options.guard);
     }
   }
-  return parse<T>(response);
+  return parse(response, options.guard);
 }
 
 /**
  * Uses the refresh cookie to get a new access token. Returns false if that did not work.
  * Only a real "no valid session" answer ends the session (401, or 403 ACCOUNT_BLOCKED: the account was blocked);
  * a network error, 429 or 5xx keeps it, so a short outage does not log the visitor out in the middle of a purchase.
+ * If the token changed while the refresh ran (login, logout, password change), its result is thrown away.
  */
 export function refreshSession(): Promise<boolean> {
   refreshing ??= (async () => {
+    const generation = tokenGeneration;
     try {
-      const tokens = await request<TokenDto>('/auth/refresh', {
+      const tokens = await request('/auth/refresh', {
         method: 'POST',
         headers: REFRESH_MODE_HEADER,
         auth: false,
+        guard: isTokenDto,
       });
-      accessToken = tokens.accessToken;
+      if (generation !== tokenGeneration) {
+        return accessToken !== null; // a newer login (or a logout) wins
+      }
+      setAccessToken(tokens.accessToken);
       return true;
     } catch (error) {
-      if (error instanceof ApiError && (error.status === 401 || error.code === 'ACCOUNT_BLOCKED')) {
+      if (
+        generation === tokenGeneration &&
+        error instanceof ApiError &&
+        (error.status === 401 || error.code === 'ACCOUNT_BLOCKED')
+      ) {
         const hadSession = accessToken !== null;
-        accessToken = null;
+        setAccessToken(null);
         if (hadSession) {
           sessionListeners.forEach((listener) => listener(false));
         }
@@ -95,13 +120,13 @@ export function refreshSession(): Promise<boolean> {
   return refreshing;
 }
 
-async function send(path: string, options: RequestOptions, auth: boolean): Promise<Response> {
+async function send(path: string, options: Omit<RequestOptions, 'guard'>, token: string | null): Promise<Response> {
   const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  if (auth && accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
   const timeout = AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS);
   try {
@@ -120,7 +145,7 @@ async function send(path: string, options: RequestOptions, auth: boolean): Promi
   }
 }
 
-async function parse<T>(response: Response): Promise<T> {
+async function parse<T>(response: Response, guard: Guard<T> | undefined): Promise<T> {
   const serverDate = Date.parse(response.headers.get('Date') ?? '');
   if (!Number.isNaN(serverDate)) {
     serverClockOffsetMs = serverDate - Date.now();
@@ -131,6 +156,10 @@ async function parse<T>(response: Response): Promise<T> {
   const text = await response.text();
   const data: unknown = text ? safeJson(text) : null;
   if (response.ok) {
+    // a 2xx without the expected body (empty, not JSON, wrong shape) is an error, not "undefined" for the screens
+    if (data === null || (guard && !guard(data))) {
+      throw new ApiError(response.status, 'UNEXPECTED_RESPONSE', 'Unexpected response from the server');
+    }
     return data as T;
   }
   const problem = (data ?? {}) as { code?: string; detail?: string; errors?: Record<string, string> };

@@ -1,11 +1,21 @@
 import { useSyncExternalStore } from 'react';
 
-function subscribeTo(query: string) {
-  return (onChange: () => void) => {
-    const media = window.matchMedia(query);
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
-  };
+type Subscribe = (onChange: () => void) => () => void;
+
+/** One subscribe function per query: a new function on every render would make React resubscribe each time. */
+const subscribers = new Map<string, Subscribe>();
+
+function subscribeTo(query: string): Subscribe {
+  let subscribe = subscribers.get(query);
+  if (!subscribe) {
+    subscribe = (onChange) => {
+      const media = window.matchMedia(query);
+      media.addEventListener('change', onChange);
+      return () => media.removeEventListener('change', onChange);
+    };
+    subscribers.set(query, subscribe);
+  }
+  return subscribe;
 }
 
 /** Live value of a CSS media query. */
@@ -32,7 +42,10 @@ export function hasWebGL(): boolean {
     } else {
       try {
         const canvas = document.createElement('canvas');
-        webglSupport = Boolean(canvas.getContext('webgl2') ?? canvas.getContext('webgl'));
+        const context = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+        webglSupport = context !== null;
+        // the browser allows only a few live WebGL contexts: free the test one right away
+        context?.getExtension('WEBGL_lose_context')?.loseContext();
       } catch {
         webglSupport = false;
       }

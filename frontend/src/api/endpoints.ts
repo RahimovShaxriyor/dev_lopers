@@ -1,3 +1,4 @@
+import { isBookingDto, isPaymentDto, isTicketDto, isTokenDto, pageOf } from './guards';
 import { REFRESH_MODE_HEADER, request, SLOW_TIMEOUT_MS } from './http';
 import type { BookingDto, EventDto, Page, PaymentDto, SeatDto, TicketDto, TokenDto, UserDto } from './types';
 
@@ -12,6 +13,7 @@ export const api = {
       body: { email, password },
       headers: REFRESH_MODE_HEADER,
       auth: false,
+      guard: isTokenDto,
     }),
   logout: () => request<undefined>('/auth/logout', { method: 'POST', headers: REFRESH_MODE_HEADER, auth: false }),
   me: () => request<UserDto>('/users/me'),
@@ -24,6 +26,7 @@ export const api = {
       method: 'POST',
       body: { currentPassword, newPassword },
       headers: REFRESH_MODE_HEADER,
+      guard: isTokenDto,
     }),
 
   /* ---------- catalogue (open without login) ---------- */
@@ -34,14 +37,17 @@ export const api = {
   seats: (eventId: number) => request<SeatDto[]>(`/seats?eventId=${eventId}`, { auth: false }),
 
   /* ---------- booking (login needed) ---------- */
-  createBooking: (seatId: number) => request<BookingDto>('/bookings', { method: 'POST', body: { seatId } }),
-  booking: (id: number) => request<BookingDto>(`/bookings/${id}`),
-  cancelBooking: (id: number) => request<BookingDto>(`/bookings/${id}/cancel`, { method: 'POST' }),
+  createBooking: (seatId: number) =>
+    request<BookingDto>('/bookings', { method: 'POST', body: { seatId }, guard: isBookingDto }),
+  booking: (id: number) => request<BookingDto>(`/bookings/${id}`, { guard: isBookingDto }),
+  cancelBooking: (id: number) =>
+    request<BookingDto>(`/bookings/${id}/cancel`, { method: 'POST', guard: isBookingDto }),
   /** Full refund of a paid booking before the event starts: REFUNDED, or REFUNDING while the backend retries. */
   refundBooking: (id: number) =>
-    request<BookingDto>(`/bookings/${id}/refund`, { method: 'POST', timeoutMs: SLOW_TIMEOUT_MS }),
+    request<BookingDto>(`/bookings/${id}/refund`, { method: 'POST', timeoutMs: SLOW_TIMEOUT_MS, guard: isBookingDto }),
   /** Own bookings, newest first (size at most 100). */
-  myBookings: (page = 0, size = 20) => request<Page<BookingDto>>(`/bookings?page=${page}&size=${size}`),
+  myBookings: (page = 0, size = 20) =>
+    request<Page<BookingDto>>(`/bookings?page=${page}&size=${size}`, { guard: pageOf(isBookingDto) }),
 
   /** The same Idempotency-Key always returns the same payment, so a retry never charges twice. */
   pay: (bookingId: number, cardToken: string, idempotencyKey: string) =>
@@ -50,12 +56,17 @@ export const api = {
       body: { bookingId, cardToken },
       headers: { 'Idempotency-Key': idempotencyKey },
       timeoutMs: SLOW_TIMEOUT_MS,
+      guard: isPaymentDto,
     }),
+  /** The current state of a payment (PENDING while the provider's answer is unknown). */
+  payment: (id: number) => request<PaymentDto>(`/payments/${id}`, { guard: isPaymentDto }),
 
   /** Own payments, newest first (size at most 100). */
-  myPayments: (page = 0, size = 20) => request<Page<PaymentDto>>(`/payments?page=${page}&size=${size}`),
+  myPayments: (page = 0, size = 20) =>
+    request<Page<PaymentDto>>(`/payments?page=${page}&size=${size}`, { guard: pageOf(isPaymentDto) }),
 
-  ticket: (id: string) => request<TicketDto>(`/tickets/${id}`),
+  ticket: (id: string) => request<TicketDto>(`/tickets/${id}`, { guard: isTicketDto }),
   /** Own tickets, newest first (size at most 100). */
-  myTickets: (page = 0, size = 20) => request<Page<TicketDto>>(`/tickets?page=${page}&size=${size}`),
+  myTickets: (page = 0, size = 20) =>
+    request<Page<TicketDto>>(`/tickets?page=${page}&size=${size}`, { guard: pageOf(isTicketDto) }),
 };

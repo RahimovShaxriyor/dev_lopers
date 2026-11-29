@@ -1,4 +1,4 @@
-import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
+import { m, useReducedMotion, useScroll, useTransform } from 'motion/react';
 import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { EventDto } from '../api/types';
@@ -105,7 +105,7 @@ function DepthCard({ event }: { event: EventDto }) {
   const palette = paletteFor(event.id);
 
   return (
-    <motion.li
+    <m.li
       ref={ref}
       className={styles.depthCard}
       style={
@@ -127,6 +127,6 @@ function DepthCard({ event }: { event: EventDto }) {
         </h3>
         <p className={styles.depthMeta}>{event.venue}</p>
       </div>
-    </motion.li>
+    </m.li>
   );
 }

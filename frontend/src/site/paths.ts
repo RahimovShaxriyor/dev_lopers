@@ -8,4 +8,5 @@ export const paths = {
   login: '/login',
   register: '/register',
   account: '/account',
+  changePassword: '/change-password',
 };

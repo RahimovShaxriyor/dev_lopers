@@ -118,3 +118,11 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
     </div>
   );
 }
+
+export function LoginPage() {
+  return <AuthPage mode="login" />;
+}
+
+export function RegisterPage() {
+  return <AuthPage mode="register" />;
+}

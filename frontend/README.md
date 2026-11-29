@@ -27,7 +27,7 @@ API_PROXY_TARGET=http://localhost:8080 npm run dev     # http://localhost:5173
 ```bash
 npm run lint        # ESLint: typescript-eslint strict + react-hooks
 npm run typecheck   # TypeScript strict
-npm test            # Vitest: API client (token refresh), seat rules, money/time formatting, i18n, error texts
+npm test            # Vitest (+ jsdom, Testing Library): API client (token refresh, generations, DTO guards), checkout flow, login state, seat rules, formatting, i18n, error texts
 npm run build
 npm run e2e         # real browser against the running system (needs `docker compose up` and Google Chrome)
 ```
@@ -35,7 +35,7 @@ npm run e2e         # real browser against the running system (needs `docker com
 `npm run e2e` (`scripts/e2e.mjs`) checks the site in a real browser against the real backend:
 - **Purchase:** signs up a new user and buys two tickets: event → seats → sign up → reserve → declined test card
   → successful test card → QR tickets → ticket page after a reload → reserve and cancel (the seat is free again)
-  → account → log out. If no event has free seats, it creates one through the API as the administrator
+  → account (my tickets, my bookings, refund, change password) → log out → log in with the new password. If no event has free seats, it creates one through the API as the administrator
   (`ADMIN_EMAIL` / `ADMIN_PASSWORD` or `IDENTITY_ADMIN_*` in `.env`).
 - **Layouts:** home page at 1440 / 768 / 390 px, without WebGL and with reduced motion.
 - **Fails on:** console errors (including Content-Security-Policy violations), failed requests, horizontal scrolling.
@@ -48,7 +48,12 @@ npm run e2e         # real browser against the running system (needs `docker com
 | Login | Access token in memory only. Refresh token in an **HttpOnly cookie** (`X-Refresh-Mode: cookie`, identity-service): JavaScript never sees it. On 401 the client refreshes once and repeats the call; parallel calls share one refresh. Only a 401 from refresh ends the session (a network error or 429 does not). Several tabs may refresh at the same moment: identity-service allows that within 5 s |
 | Session after reload | On start the site calls `/api/auth/refresh` with the cookie, so a returning visitor stays logged in |
 | Purchase | One booking per seat (the backend books one seat at a time). Reserving is all-or-nothing: if any seat fails, the others are cancelled. Each booking is paid with its own idempotency key, kept in `sessionStorage`: a reload continues the same purchase and a retried payment never charges twice. If only some seats get paid (decline, expiry, cancel), the paid tickets are always shown and the rest released (`src/shared/booking/useCheckoutFlow.ts`) |
-| Hold timer | Counted by the server clock (from the `Date` header). It runs only while waiting for the visitor, never during a payment |
+| Hold timer | Counted by the server clock (from the `Date` header). It runs only while waiting for the visitor, never during a payment. Screen readers hear it at 2 min and 30 s left (polite live region) |
+| Checkout safety | Each booking is saved in `sessionStorage` as soon as it exists; a rollback cancel that failed is repeated on the next visit. A reload with a network/5xx/429 error keeps the saved checkout (retry), only 404/403 forget it. Pay and cancel exclude each other (step `cancelling`) |
+| Payment states | 201 `PENDING` (provider did not answer) is polled for up to 90 s, then the visitor may retry with the same key. `FAILED` is explained by `failureReason` (card declined / nothing was charged because booking-service, the provider...). `REFUND_PENDING` and `needsAttention` are shown honestly (never "pay again") |
+| Account | My tickets and my bookings (load more), full refund of a paid booking before the event (confirm first), change of password. A user with `mustChangePassword` is sent to `/change-password` from every page |
+| Responses | `src/api/guards.ts` checks token, booking, payment and ticket answers; an empty or malformed 2xx body is an error (`UNEXPECTED_RESPONSE`) |
+| Bundles | Pages are lazy chunks (`src/app/router.tsx`); Motion runs as `LazyMotion` + `m.*` with features in their own chunk; three.js loads only with the home hero |
 | Payment | Only the test provider of payment-service (`tok_success` / `tok_fail`). The page says so; Payme / Click / Uzum come with stage 4 |
 | Confirmation | If payment-service answers `BOOKING_CONFIRMATION_PENDING`, the site waits while the backend confirms by itself (polling, up to 2 minutes) |
 | Languages | uz / ru / en (`src/shared/i18n`). TypeScript and tests check that all dictionaries have the same keys and placeholders |
@@ -62,7 +67,9 @@ npm run e2e         # real browser against the running system (needs `docker com
 - **Gateway address.** It is resolved again every 10 s (`DNS_RESOLVER`), so a recreated gateway container
   (new IP) does not break the site.
 - **Security headers:** a strict `Content-Security-Policy` (scripts only from the site itself), `X-Frame-Options`,
-  `nosniff`, `Referrer-Policy`, `Permissions-Policy`.
+  `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`. One definition
+  (`nginx/security-headers.conf`) included in every location, `/assets` too; HSTS comes from Caddy (profile `tls`).
+- **Image build** runs `npm run lint && npm test` before `npm run build`.
 - **Caching:** `/assets/*` (hashed names) for a year; `index.html` is never cached.
 - **Visitor address.** nginx overwrites `X-Forwarded-For` with the visitor's address. The gateway trusts exactly
   one proxy (`RATE_LIMIT_TRUSTED_PROXIES=1`), so rate limits are per visitor, not per nginx.
@@ -71,7 +78,6 @@ npm run e2e         # real browser against the running system (needs `docker com
 
 These need backend support first:
 - event categories, cities and images (the site uses generated artwork);
-- "my bookings / my tickets" lists (ticket links are shown after payment);
 - an idempotency key for creating bookings: if the answer is lost (timeout), the seat may stay held until the
   hold expires;
 - real payment providers.

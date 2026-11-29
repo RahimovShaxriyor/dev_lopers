@@ -1,5 +1,5 @@
 import { lazy, useState, type ReactNode } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { Link } from 'react-router';
 import type { EventDto } from '../api/types';
 import { hasWebGL } from '../shared/hooks/useDevice';
@@ -70,7 +70,7 @@ function HeroFrame({ event, children }: { event: EventDto; children: ReactNode }
       aria-label={event.title}
     >
       <AnimatePresence mode="sync">
-        <motion.div
+        <m.div
           key={event.id}
           className={styles.heroBackdrop}
           initial={{ opacity: 0, scale: 1.08 }}
@@ -79,7 +79,7 @@ function HeroFrame({ event, children }: { event: EventDto; children: ReactNode }
           transition={{ duration: 1.1, ease: [0.65, 0, 0.35, 1] }}
         >
           <Poster seed={event.id} palette={palette} className={styles.heroPosterDim} />
-        </motion.div>
+        </m.div>
       </AnimatePresence>
       <div className={styles.heroScene}>
         <Scene3D scene={StageScene} sceneProps={{ palette }} fallback={<StaticBeams />} />
@@ -126,7 +126,7 @@ function HeroText({ event }: { event: EventDto }) {
   const { t } = useI18n();
   const facts = useEventFacts(event);
   return (
-    <motion.div
+    <m.div
       className={styles.heroText}
       initial={{ opacity: 0, y: 40 }}
       animate={{ opacity: 1, y: 0 }}
@@ -145,6 +145,6 @@ function HeroText({ event }: { event: EventDto }) {
           {t('event.details')}
         </Link>
       </div>
-    </motion.div>
+    </m.div>
   );
 }

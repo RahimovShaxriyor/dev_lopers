@@ -72,7 +72,7 @@ function Picker({ event, seats, reload }: { event: EventDto; seats: SeatDto[]; r
           {tiers.map((tier) => (
             <li key={tier.priceMinor}>
               <span className={styles.seat} data-state="free" data-rank={tier.rank} aria-hidden="true" />
-              {formatMoney(tier.priceMinor, locale)}
+              {formatMoney(tier.priceMinor, locale, seats[0]?.currency)}
             </li>
           ))}
           <li>
@@ -136,7 +136,7 @@ function Picker({ event, seats, reload }: { event: EventDto; seats: SeatDto[]; r
         </div>
         <div className={styles.orderTotal}>
           <span className={styles.muted}>{t('seats.total')}</span>
-          <strong>{formatMoney(selection.total, locale)}</strong>
+          <strong>{formatMoney(selection.total, locale, seats[0]?.currency)}</strong>
         </div>
         <button type="button" className={styles.button} disabled={selection.selectedSeats.length === 0} onClick={goOn}>
           {session.status === 'signedOut' ? t('seats.loginToContinue') : t('seats.continue')}

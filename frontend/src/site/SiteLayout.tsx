@@ -1,18 +1,26 @@
-import { AnimatePresence, motion } from 'motion/react';
-import { Link, useLocation, useOutlet } from 'react-router';
-import { useAuth } from '../auth/context';
+import { AnimatePresence, m } from 'motion/react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, Navigate, useLocation, useOutlet } from 'react-router';
+import { mustChangePassword, useAuth } from '../auth/context';
 import { useHashScroll } from '../shared/hooks/useHashScroll';
 import { useI18n } from '../shared/i18n/context';
 import { LocaleSwitch } from '../shared/ui/LocaleSwitch';
 import { paths } from './paths';
 import styles from './Site.module.css';
 
+/** Time for the new page to set its title before it is announced. */
+const ANNOUNCE_DELAY_MS = 500;
+
 export function SiteLayout() {
   const { t } = useI18n();
   const { session } = useAuth();
   const location = useLocation();
   const outlet = useOutlet();
+  const [announcement, setAnnouncement] = useState('');
   useHashScroll();
+
+  // the first administrator must change the password before anything else (the API refuses all other calls)
+  const forcePasswordChange = mustChangePassword(session) && location.pathname !== paths.changePassword;
 
   return (
     <div className={styles.root}>
@@ -37,8 +45,9 @@ export function SiteLayout() {
       </header>
 
       <AnimatePresence mode="wait" initial={false}>
-        <motion.main
+        <m.main
           id="main"
+          tabIndex={-1}
           key={location.pathname}
           className={styles.main}
           initial={{ opacity: 0, scale: 1.02 }}
@@ -46,9 +55,14 @@ export function SiteLayout() {
           exit={{ opacity: 0, scale: 0.98 }}
           transition={{ duration: 0.4, ease: [0.65, 0, 0.35, 1] }}
         >
-          {outlet}
-        </motion.main>
+          {/* "default" is the page the visitor opened: focus moves only after a navigation inside the site */}
+          {location.key !== 'default' && <RouteFocus onArrive={setAnnouncement} />}
+          {forcePasswordChange ? <Navigate to={paths.changePassword} replace /> : outlet}
+        </m.main>
       </AnimatePresence>
+      <p className="visually-hidden" role="status" aria-live="polite">
+        {announcement}
+      </p>
 
       <footer className={styles.footer}>
         <span className={styles.logo}>
@@ -59,4 +73,18 @@ export function SiteLayout() {
       </footer>
     </div>
   );
+}
+
+/**
+ * After a navigation the focus would stay on a link that no longer exists: it moves to the new page (main), and the
+ * page title is announced. A page that focuses its own heading (success, checkout step) does that after this.
+ */
+function RouteFocus({ onArrive }: { onArrive: (title: string) => void }) {
+  const marker = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    marker.current?.closest('main')?.focus({ preventScroll: true });
+    const timer = setTimeout(() => onArrive(document.title), ANNOUNCE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [onArrive]);
+  return <span ref={marker} hidden />;
 }

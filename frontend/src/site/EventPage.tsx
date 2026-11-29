@@ -1,4 +1,4 @@
-import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
+import { m, useReducedMotion, useScroll, useTransform } from 'motion/react';
 import { Link } from 'react-router';
 import type { EventDto, SeatDto } from '../api/types';
 import { formatMoney } from '../shared/domain/format';
@@ -26,10 +26,25 @@ export function EventPage() {
       </PageShell>
     );
   }
-  return <Details event={event.data} seats={seats.status === 'success' ? seats.data : null} />;
+  return (
+    <Details
+      event={event.data}
+      seats={seats.status === 'success' ? seats.data : null}
+      seatsError={seats.status === 'error' ? { error: seats.error, retry: seats.retry } : null}
+    />
+  );
 }
 
-function Details({ event, seats }: { event: EventDto; seats: SeatDto[] | null }) {
+function Details({
+  event,
+  seats,
+  seatsError,
+}: {
+  event: EventDto;
+  seats: SeatDto[] | null;
+  /** The seats did not load: the prices panel shows the error with a retry, never "no seats". */
+  seatsError: { error: Error; retry: () => void } | null;
+}) {
   const { t, locale } = useI18n();
   const facts = useEventFacts(event);
   const reducedMotion = useReducedMotion();
@@ -45,7 +60,8 @@ function Details({ event, seats }: { event: EventDto; seats: SeatDto[] | null })
   const bookable = event.status === 'PUBLISHED' && available > 0;
   const accent = { ['--accent' as string]: facts.palette[0], ['--accent-2' as string]: facts.palette[1] };
 
-  const buy = bookable ? (
+  const currency = seats?.[0]?.currency;
+  const buy = seatsError || seats === null ? null : bookable ? (
     <Link to={paths.seats(event.id)} className={styles.button}>
       {t('event.buy')}
     </Link>
@@ -58,9 +74,9 @@ function Details({ event, seats }: { event: EventDto; seats: SeatDto[] | null })
   return (
     <article style={accent}>
       <header className={styles.eventHero}>
-        <motion.div className={styles.eventBackdrop} style={reducedMotion ? undefined : { y: posterY, scale: posterScale }}>
+        <m.div className={styles.eventBackdrop} style={reducedMotion ? undefined : { y: posterY, scale: posterScale }}>
           <Poster seed={event.id} palette={facts.palette} className={styles.heroPoster} />
-        </motion.div>
+        </m.div>
         <div className={styles.heroShade} aria-hidden="true" />
         <div className={styles.eventHeroContent}>
           <Link to={paths.home} className={styles.back}>
@@ -100,14 +116,16 @@ function Details({ event, seats }: { event: EventDto; seats: SeatDto[] | null })
         </section>
         <aside className={styles.ticketPanel}>
           <h2 className={styles.blockTitle}>{t('event.prices')}</h2>
-          {seats === null ? (
+          {seatsError ? (
+            <ErrorPanel error={seatsError.error} retry={seatsError.retry} />
+          ) : seats === null ? (
             <Loading />
           ) : tiers.length > 0 ? (
             <ul className={styles.zones}>
               {tiers.map((tier) => (
                 <li key={tier.priceMinor} data-rank={tier.rank}>
                   <span className={styles.tierDot} data-rank={tier.rank} aria-hidden="true" />
-                  <strong>{formatMoney(tier.priceMinor, locale)}</strong>
+                  <strong>{formatMoney(tier.priceMinor, locale, currency)}</strong>
                 </li>
               ))}
             </ul>
@@ -119,7 +137,7 @@ function Details({ event, seats }: { event: EventDto; seats: SeatDto[] | null })
       {/* on phones the buy button always stays on screen */}
       {bookable && cheapest && (
         <div className={styles.stickyBuy}>
-          <span>{t('event.from', { price: formatMoney(cheapest.priceMinor, locale) })}</span>
+          <span>{t('event.from', { price: formatMoney(cheapest.priceMinor, locale, currency) })}</span>
           {buy}
         </div>
       )}

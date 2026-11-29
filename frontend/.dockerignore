@@ -3,3 +3,6 @@ dist
 scripts/screenshots
 *.log
 .git
+# iCloud copies ("Hero 2.tsx") are not part of the project
+* 2.*
+**/* 2.*

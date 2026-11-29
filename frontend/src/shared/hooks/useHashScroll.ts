@@ -4,7 +4,7 @@ import { useLocation } from 'react-router';
 /** How long to wait for the target: page transitions finish their exit animation first (up to ~0.5 s). */
 const MAX_WAIT_MS = 2000;
 
-/** Scrolls to #anchor after navigation (for links like "/concept/x#events" from another page). */
+/** Scrolls to #anchor after navigation (for links like "/#events" from another page). */
 export function useHashScroll() {
   const { hash, pathname } = useLocation();
   useEffect(() => {

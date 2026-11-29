@@ -5,7 +5,7 @@
 //
 // It registers a new user and buys tickets through the UI:
 //   home -> event -> seats -> sign up -> reserve -> declined test card -> successful test card -> QR tickets
-//   -> ticket page -> account -> log out.
+//   -> ticket page -> account (my tickets, my bookings, refund, change password) -> log out -> log in again.
 // It also opens the home page at 1440/768/390 px, without WebGL and with reduced motion, and fails on console
 // errors (including CSP violations), failed requests and horizontal scrolling. Screenshots: scripts/screenshots/.
 /* global document -- used inside page.evaluate(), which runs in the browser */
@@ -251,13 +251,40 @@ try {
     problems.push('cancel: the seat is still held after "Cancel the booking"');
   }
 
-  step('account and log out');
+  step('account: my tickets and bookings, refund of one paid booking');
   await page.getByRole('link', { name: 'Профиль' }).click();
   await page.getByText(email).waitFor();
+  const tickets = page.getByRole('region', { name: 'Мои билеты' });
+  await tickets.getByRole('link', { name: 'Билет и QR-код' }).first().waitFor();
+  const ticketLinks = await tickets.getByRole('link', { name: 'Билет и QR-код' }).count();
+  if (ticketLinks !== 2) {
+    problems.push(`account: expected 2 tickets, found ${ticketLinks}`);
+  }
+  const bookings = page.getByRole('region', { name: 'Мои бронирования' });
+  await bookings.getByRole('button', { name: 'Вернуть деньги' }).first().click();
+  await bookings.getByRole('button', { name: 'Да, вернуть' }).click();
+  await bookings.getByText(/Деньги возвращены|Идёт возврат денег/).first().waitFor({ timeout: 60_000 });
+  await checkLayout(page, 'account');
+  await page.screenshot({ path: `${OUT}account.png`, fullPage: true });
+
+  step('account: change the password, log in with the new one');
+  const passwordForm = page.getByRole('region', { name: 'Смена пароля' });
+  await passwordForm.getByLabel('Текущий пароль').fill('e2e-password-1');
+  await passwordForm.getByLabel('Новый пароль', { exact: true }).fill('e2e-password-2');
+  await passwordForm.getByLabel('Повторите новый пароль').fill('e2e-password-2');
+  await passwordForm.getByRole('button', { name: 'Сменить пароль' }).click();
+  await passwordForm.getByText('Пароль изменён').waitFor();
+
+  step('log out');
   await page.getByRole('button', { name: 'Выйти' }).click();
   await page.getByRole('link', { name: 'Войти' }).waitFor();
   await page.goto(`${BASE}/account`, { waitUntil: 'networkidle' });
   await page.waitForURL(/\/login\?next=%2Faccount/);
+  await page.getByLabel('Электронная почта').fill(email);
+  await page.getByLabel('Пароль').fill('e2e-password-2');
+  await page.getByRole('button', { name: 'Войти' }).click();
+  await page.waitForURL(/\/account$/);
+  await page.getByText(email).waitFor();
   await context.close();
 
   // ---------- without WebGL, reduced motion, unknown page ----------
