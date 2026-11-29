@@ -1,13 +1,14 @@
 import { m, useReducedMotion, useScroll, useTransform } from 'motion/react';
 import { Link } from 'react-router';
 import type { EventDto, SeatDto } from '../api/types';
+import { categoryOf, eventImages } from '../shared/domain/afisha';
 import { formatMoney } from '../shared/domain/format';
 import { priceTiers } from '../shared/domain/seating';
 import { useEvent, useEventId, useSeats } from '../shared/hooks/useApiData';
 import { useEventFacts } from '../shared/hooks/useEventFacts';
 import { useDocumentTitle } from '../shared/hooks/usePageChrome';
 import { useI18n } from '../shared/i18n/context';
-import { Poster } from '../shared/ui/Poster';
+import { EventImage } from '../shared/ui/EventImage';
 import { paths } from './paths';
 import styles from './Site.module.css';
 import { ErrorPanel, Loading, PageShell } from './States';
@@ -53,6 +54,9 @@ function Details({
   const posterY = useTransform(scrollY, [0, 600], [0, 180]);
   const posterScale = useTransform(scrollY, [0, 600], [1.05, 1.2]);
   useDocumentTitle(`${event.title} — Chipta`);
+  const category = categoryOf(event.category);
+  const hasAgeLimit = typeof event.ageLimit === 'number' && event.ageLimit > 0;
+  const lineup = (event.lineup ?? []).filter((artist) => artist.trim() !== '');
 
   const tiers = seats ? priceTiers(seats) : [];
   const available = seats?.filter((seat) => seat.status === 'AVAILABLE').length ?? 0;
@@ -75,13 +79,35 @@ function Details({
     <article style={accent}>
       <header className={styles.eventHero}>
         <m.div className={styles.eventBackdrop} style={reducedMotion ? undefined : { y: posterY, scale: posterScale }}>
-          <Poster seed={event.id} palette={facts.palette} className={styles.heroPoster} />
+          <EventImage
+            seed={event.id}
+            palette={facts.palette}
+            src={eventImages(event.imageUrl)?.cover ?? null}
+            className={styles.heroPoster}
+            eager
+          />
         </m.div>
         <div className={styles.heroShade} aria-hidden="true" />
         <div className={styles.eventHeroContent}>
           <Link to={paths.home} className={styles.back}>
             ← {t('event.back')}
           </Link>
+          {(category || hasAgeLimit) && (
+            <div className={styles.cardChips}>
+              {category && (
+                <span className={styles.cardCategory}>
+                  <span className="visually-hidden">{t('event.category')}: </span>
+                  {t(`category.${category}`)}
+                </span>
+              )}
+              {hasAgeLimit && (
+                <span className={styles.cardBadge}>
+                  <span className="visually-hidden">{t('event.ageLimit')}: </span>
+                  {event.ageLimit}+
+                </span>
+              )}
+            </div>
+          )}
           <h1 className={styles.heroTitle}>{event.title}</h1>
           <p className={styles.heroMeta}>
             {facts.date} · {facts.time} · {facts.venue}
@@ -95,6 +121,16 @@ function Details({
             <>
               <h2 className={styles.blockTitle}>{t('event.about')}</h2>
               <p className={styles.description}>{facts.description}</p>
+            </>
+          )}
+          {lineup.length > 0 && (
+            <>
+              <h2 className={styles.blockTitle}>{t('event.lineup')}</h2>
+              <ul className={styles.lineup}>
+                {lineup.map((artist, index) => (
+                  <li key={`${index}-${artist}`}>{artist}</li>
+                ))}
+              </ul>
             </>
           )}
           <dl className={styles.facts}>
