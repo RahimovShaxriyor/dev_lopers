@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { addFrame, chooseTier, createFrameMeter, MEASURE_SECONDS, TIER_SETTINGS, tierAfterMeasure, WARMUP_SECONDS } from './sceneQuality';
+import { addFrame, chooseTier, createFrameMeter, MEASURE_SECONDS, TIER_SETTINGS, tierAfterMeasure } from './sceneQuality';
+
+const WARMUP = 2.2;
 
 const desktop = { webgl: true, compact: false, saveData: false, cores: 8, memory: 8 };
 
@@ -31,13 +33,15 @@ describe('tierAfterMeasure', () => {
   it('lowers a slow tier one step', () => {
     expect(tierAfterMeasure('high', 40)).toBe('low');
     expect(tierAfterMeasure('low', 20)).toBe('poster');
+    // battery saver caps animation at 30 Hz: the light tier stays
+    expect(tierAfterMeasure('low', 30)).toBe('low');
     expect(tierAfterMeasure('poster', 5)).toBe('poster');
   });
 });
 
 describe('frame meter', () => {
   const feed = (fps: number, seconds: number) => {
-    const meter = createFrameMeter();
+    const meter = createFrameMeter(WARMUP);
     let result: number | undefined;
     let elapsed = 0;
     while (result === undefined && elapsed < seconds) {
@@ -47,16 +51,16 @@ describe('frame meter', () => {
     return { result, elapsed, meter };
   };
 
-  it('reports the frame rate about 2.6 s after start, once', () => {
+  it('reports the frame rate after the warm-up and 2 s of frames, once', () => {
     const { result, elapsed, meter } = feed(30, 10);
     expect(result).toBeCloseTo(30, 0);
-    expect(elapsed).toBeGreaterThanOrEqual(WARMUP_SECONDS + MEASURE_SECONDS - 0.05);
-    expect(elapsed).toBeLessThan(WARMUP_SECONDS + MEASURE_SECONDS + 0.1);
+    expect(elapsed).toBeGreaterThanOrEqual(WARMUP + MEASURE_SECONDS - 0.05);
+    expect(elapsed).toBeLessThan(WARMUP + MEASURE_SECONDS + 0.1);
     expect(addFrame(meter, 1 / 30)).toBeUndefined();
   });
 
   it('ignores long frames (hidden tab) and skips the warm-up frames', () => {
-    const meter = createFrameMeter();
+    const meter = createFrameMeter(WARMUP);
     expect(addFrame(meter, 5)).toBeUndefined();
     expect(addFrame(meter, 0)).toBeUndefined();
     expect(meter.elapsed).toBe(0);
@@ -64,10 +68,19 @@ describe('frame meter', () => {
     addFrame(meter, 0.2);
     addFrame(meter, 0.2);
     let result: number | undefined;
-    for (let i = 0; i < 200 && result === undefined; i++) {
+    for (let i = 0; i < 400 && result === undefined; i++) {
       result = addFrame(meter, 1 / 60);
     }
     expect(result).toBeGreaterThan(55);
+  });
+
+  it('uses the median frame, so a few page stalls do not lower a fast device', () => {
+    const meter = createFrameMeter(0);
+    let result: number | undefined;
+    for (let i = 0; i < 400 && result === undefined; i++) {
+      result = addFrame(meter, i % 20 === 0 ? 0.2 : 1 / 60);
+    }
+    expect(result).toBeCloseTo(60, 0);
   });
 });
 

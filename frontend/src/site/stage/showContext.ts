@@ -8,8 +8,14 @@ export interface Show {
   beat: BeatState;
 }
 
+/**
+ * Where the moving show is: a new canvas (lower quality tier, the visitor came back to the home page) continues
+ * from this moment instead of starting over.
+ */
+export const showResume = { seconds: SHOW_START_SECONDS };
+
 export function createShow(still: boolean): Show {
-  const seconds = still ? STILL_SECONDS : SHOW_START_SECONDS;
+  const seconds = still ? STILL_SECONDS : showResume.seconds;
   return { seconds, beat: beatAt(seconds) };
 }
 

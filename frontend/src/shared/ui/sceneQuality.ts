@@ -30,8 +30,11 @@ export function chooseTier(device: DeviceInfo): SceneTier {
   return device.compact || weakComputer ? 'low' : 'high';
 }
 
-/** Below this frame rate the tier is lowered: high → low, low → poster. */
-export const MIN_FPS: Record<Exclude<SceneTier, 'poster'>, number> = { high: 45, low: 28 };
+/**
+ * Below this frame rate the tier is lowered: high → low, low → poster. The low limit stays under 30, so a phone
+ * in battery saver (the browser caps animation at 30 Hz) keeps its 3D.
+ */
+export const MIN_FPS: Record<Exclude<SceneTier, 'poster'>, number> = { high: 45, low: 24 };
 
 export function tierAfterMeasure(tier: SceneTier, fps: number): SceneTier {
   if (tier === 'poster' || fps >= MIN_FPS[tier]) {
@@ -40,42 +43,46 @@ export function tierAfterMeasure(tier: SceneTier, fps: number): SceneTier {
   return tier === 'high' ? 'low' : 'poster';
 }
 
-/** Frames ignored after start (shader compilation, first uploads), then the measured time. */
-export const WARMUP_SECONDS = 0.6;
+/** How long the frame rate is measured (seconds of animated frames). */
 export const MEASURE_SECONDS = 2;
 /** A longer frame means the tab was hidden or the page was busy elsewhere: it is not counted. */
 const MAX_COUNTED_FRAME = 0.25;
 
 export interface FrameMeter {
+  /** Animated seconds to skip first: shader compilation, page loading, and the scene should be at its heaviest. */
+  warmup: number;
   elapsed: number;
-  frames: number;
   measured: number;
+  deltas: number[];
   done: boolean;
 }
 
-export function createFrameMeter(): FrameMeter {
-  return { elapsed: 0, frames: 0, measured: 0, done: false };
+export function createFrameMeter(warmup: number): FrameMeter {
+  return { warmup, elapsed: 0, measured: 0, deltas: [], done: false };
 }
 
 /**
- * Adds one frame. Returns the average frame rate once MEASURE_SECONDS of normal frames are collected
- * (about 2.6 s after start), otherwise undefined.
+ * Adds one frame. Once MEASURE_SECONDS of frames after the warm-up are collected, returns the frame rate of the
+ * median frame (a few stalls of the page do not count as a slow GPU), otherwise undefined.
  */
 export function addFrame(meter: FrameMeter, delta: number): number | undefined {
   if (meter.done || delta <= 0 || delta > MAX_COUNTED_FRAME) {
     return undefined;
   }
   meter.elapsed += delta;
-  if (meter.elapsed <= WARMUP_SECONDS) {
+  if (meter.elapsed <= meter.warmup) {
     return undefined;
   }
-  meter.frames += 1;
+  meter.deltas.push(delta);
   meter.measured += delta;
   if (meter.measured < MEASURE_SECONDS) {
     return undefined;
   }
   meter.done = true;
-  return meter.frames / meter.measured;
+  const sorted = [...meter.deltas].sort((x, y) => x - y);
+  const median = sorted[Math.floor(sorted.length / 2)] ?? delta;
+  meter.deltas = [];
+  return 1 / median;
 }
 
 export interface TierSettings {

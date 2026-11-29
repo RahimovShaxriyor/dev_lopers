@@ -34,7 +34,7 @@ export function useIsCompact(): boolean {
 
 let webglSupport: boolean | undefined;
 
-/** Checks once whether a WebGL context can be created. Add ?noWebGL to the address to test the fallback. */
+/** Checks once whether a WebGL 2 context can be created. Add ?noWebGL to the address to test the fallback. */
 export function hasWebGL(): boolean {
   if (webglSupport === undefined) {
     if (new URLSearchParams(window.location.search).has('noWebGL')) {
@@ -42,7 +42,8 @@ export function hasWebGL(): boolean {
     } else {
       try {
         const canvas = document.createElement('canvas');
-        const context = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+        // three.js renders with WebGL 2 only: a WebGL 1 device gets the static version without the download
+        const context = canvas.getContext('webgl2');
         webglSupport = context !== null;
         // the browser allows only a few live WebGL contexts: free the test one right away
         context?.getExtension('WEBGL_lose_context')?.loseContext();
@@ -62,9 +63,14 @@ interface NetworkInformationLike {
  * The visitor asked to save data (Chrome "Lite mode", Android data saver) or prefers reduced data: big
  * downloads such as three.js are skipped. Checked once, like WebGL support.
  */
+let saveData: boolean | undefined;
+
 export function prefersSaveData(): boolean {
-  const connection = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
-  return connection?.saveData === true || window.matchMedia('(prefers-reduced-data: reduce)').matches;
+  if (saveData === undefined) {
+    const connection = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
+    saveData = connection?.saveData === true || window.matchMedia('(prefers-reduced-data: reduce)').matches;
+  }
+  return saveData;
 }
 
 /** CPU cores and memory as far as the browser tells them (both may be undefined). */

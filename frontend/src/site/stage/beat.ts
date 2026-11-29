@@ -9,8 +9,11 @@ export const BARS_PER_PHRASE = 16;
 /** Bars 0-5 groove, 6-7 build-up, 8-15 drop (lasers, confetti, hands up). */
 const BUILD_BAR = 6;
 const DROP_BAR = 8;
-/** The visitor arrives during the build-up, so the first drop comes after about 4 seconds. */
-export const SHOW_START_SECONDS = (BUILD_BAR * BEATS_PER_BAR * 60) / BPM;
+const BAR_SECONDS = (BEATS_PER_BAR * 60) / BPM;
+/** The visitor arrives in the last bar of the build-up, so the first drop comes after about 2 seconds. */
+export const SHOW_START_SECONDS = (DROP_BAR - 1) * BAR_SECONDS;
+/** The first drop comes this many seconds after the show starts (the frame-rate check measures it). */
+export const DROP_SECONDS_AFTER_START = DROP_BAR * BAR_SECONDS - SHOW_START_SECONDS;
 /** Reduced motion shows one frame: the middle of the drop, when the stage is fully lit. */
 export const STILL_SECONDS = ((DROP_BAR + 1.5) * BEATS_PER_BAR * 60) / BPM;
 
@@ -73,7 +76,8 @@ const FLASH_LENGTH = 0.2;
 /**
  * White flashes, kept safe for photosensitive visitors (WCAG 2.3.1: no more than three flashes in any second):
  * at most one flash per beat (124 BPM ≈ 2.07 per second), only on the four beats that start the drop and on
- * the last beat of each drop bar. The flash lights the stage area, never the whole screen.
+ * the last beat of every second drop bar. A flash whitens the LED wall and boosts the stage washes; keep the rate
+ * at most one per beat if this changes, because the wall is a large part of the picture.
  */
 export function flashAt(beats: number): number {
   const beat = Math.floor(beats);

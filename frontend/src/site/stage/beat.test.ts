@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BARS_PER_PHRASE, beatAt, BEATS_PER_BAR, BPM, createBeatState, flashAt, SHOW_START_SECONDS, STILL_SECONDS } from './beat';
+import { BARS_PER_PHRASE, beatAt, BEATS_PER_BAR, BPM, createBeatState, DROP_SECONDS_AFTER_START, flashAt, SHOW_START_SECONDS, STILL_SECONDS } from './beat';
 import { aimFixture } from './choreography';
 
 const BEAT = 60 / BPM;
@@ -39,6 +39,8 @@ describe('beatAt', () => {
 
   it('starts in the build-up and stills in the drop', () => {
     expect(beatAt(SHOW_START_SECONDS).section).toBe('build');
+    expect(beatAt(SHOW_START_SECONDS + DROP_SECONDS_AFTER_START + 0.01).section).toBe('drop');
+    expect(DROP_SECONDS_AFTER_START).toBeCloseTo(BAR);
     expect(beatAt(STILL_SECONDS).section).toBe('drop');
     expect(beatAt(-1).beats).toBe(0);
   });

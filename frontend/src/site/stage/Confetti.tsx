@@ -4,12 +4,12 @@ import { BufferGeometry, Color, Float32BufferAttribute, type ShaderMaterial } fr
 import { seededRandom } from '../../shared/domain/random';
 import { useDisposeOnChange } from '../../shared/ui/threeResources';
 import { OUTPUT, setUniform } from './glsl';
-import { STAGE_TOP } from './layout';
+import { FLOOR_Y, STAGE_TOP } from './layout';
 import { useShow } from './showContext';
 import type { StagePalette } from './textures';
 
-/** Seconds a confetti burst lives: launched with the drop, it has landed before the next phrase. */
-const LIFETIME = 13;
+/** Seconds a confetti burst lives: launched with the drop (≈ 15.5 s long), it is gone before the next phrase. */
+const LIFETIME = 15;
 
 const vertexShader = /* glsl */ `
 attribute vec4 aSeed;
@@ -36,7 +36,9 @@ void main() {
   p.x += sin(t * (2.0 + aSeed.z * 2.0) + aSeed.y * 30.0) * 0.35 * smoothstep(0.5, 2.0, t);
   vec4 viewPosition = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * viewPosition;
-  gl_PointSize = uPixelRatio * 70.0 / -viewPosition.z;
+  // pieces that reached the floor or the end of their life shrink away instead of vanishing at once
+  float fade = smoothstep(${FLOOR_Y.toFixed(1)}, ${(FLOOR_Y + 0.6).toFixed(1)}, p.y) * smoothstep(${LIFETIME.toFixed(1)}, ${(LIFETIME - 2).toFixed(1)}, t);
+  gl_PointSize = uPixelRatio * 70.0 / -viewPosition.z * fade;
   vColour = uColours[int(aColour)];
   vShine = 0.35 + 0.65 * abs(sin(t * (5.0 + aSeed.z * 6.0) + aSeed.x * 20.0));   // paper turning in the light
 }

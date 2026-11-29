@@ -1,4 +1,4 @@
-import { Component, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
+import { Component, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { hardwareHints, hasWebGL, prefersSaveData, useIsCompact, usePrefersReducedMotion } from '../hooks/useDevice';
 import { chooseTier, tierAfterMeasure, type SceneTier } from './sceneQuality';
 
@@ -7,7 +7,7 @@ export interface SceneProps {
   animate: boolean;
   /** Quality tier (sceneQuality.ts). A change of tier mounts a new canvas. */
   tier: Exclude<SceneTier, 'poster'>;
-  /** The scene reports its frame rate once, about 2.6 s after it starts moving; slow devices get a lower tier. */
+  /** The scene reports its frame rate once, after measuring its first drop (about 6 s after it starts moving); slow devices get a lower tier. */
   onFrameRate: (fps: number) => void;
   /** Reduced motion: the still frame is a chosen, well lit moment of the show, not the first frame. */
   still: boolean;
@@ -36,7 +36,7 @@ export function Scene3D<P extends object = object>({ scene: Scene, sceneProps, f
   const compact = useIsCompact();
   const reducedMotion = usePrefersReducedMotion();
   const [measuredTier, setMeasuredTier] = useState<SceneTier>('high');
-  const container = useRef<HTMLDivElement>(null);
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const onScreen = useOnScreen(container);
   const tier = lower(
     chooseTier({ webgl: hasWebGL(), compact, saveData: prefersSaveData(), ...hardwareHints() }),
@@ -48,7 +48,7 @@ export function Scene3D<P extends object = object>({ scene: Scene, sceneProps, f
   }
   const onFrameRate = (fps: number) => setMeasuredTier((current) => lower(current, tierAfterMeasure(tier, fps)));
   return (
-    <div ref={container} style={{ width: '100%', height: '100%' }}>
+    <div ref={setContainer} style={{ width: '100%', height: '100%' }}>
       <SceneErrorBoundary fallback={fallback}>
         <Suspense fallback={fallback}>
           <Scene
@@ -66,19 +66,18 @@ export function Scene3D<P extends object = object>({ scene: Scene, sceneProps, f
 }
 
 /** True while the element is in the viewport and the tab is visible. */
-function useOnScreen(ref: RefObject<HTMLElement | null>): boolean {
+function useOnScreen(element: HTMLElement | null): boolean {
   const [inView, setInView] = useState(true);
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== 'hidden');
 
   useEffect(() => {
-    const element = ref.current;
     if (!element || typeof IntersectionObserver === 'undefined') {
       return;
     }
     const observer = new IntersectionObserver(([entry]) => setInView(entry?.isIntersecting ?? true));
     observer.observe(element);
     return () => observer.disconnect();
-  }, [ref]);
+  }, [element]);
 
   useEffect(() => {
     const onChange = () => setPageVisible(document.visibilityState !== 'hidden');
