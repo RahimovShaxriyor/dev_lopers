@@ -89,7 +89,9 @@ async function findEventWithFreeSeats() {
 async function adminAccessToken(email, password) {
   // the administrator is refused (stale password in .env, blocked, locked): the caller may fall back; other errors fail the run
   const tokens = await api('/auth/login', { method: 'POST', body: { email, password } }).catch((error) => {
-    throw Object.assign(error, { adminLogin: /^POST \/auth\/login: HTTP (401|403|429) /.test(error.message) });
+    throw Object.assign(error, {
+      adminLogin: /^POST \/auth\/login: HTTP (401|403) |^POST \/auth\/login: HTTP 429 .*ACCOUNT_LOCKED/.test(error.message),
+    });
   });
   if (!tokens.mustChangePassword) {
     return tokens.accessToken;
@@ -190,7 +192,7 @@ try {
     eventId = await createTestEvent(admin.email, admin.password, (id) => {
       testEventId = id;
     }).catch((error) => {
-      // only when the administrator cannot log in (must change the password, or the .env password is stale):
+      // only when the administrator is refused (must change the password, stale .env password, blocked, locked):
       // buy in an existing event as before; other errors (creating the event or its seats) fail the run
       if (!error.adminLogin) {
         throw error;

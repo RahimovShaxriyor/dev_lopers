@@ -331,9 +331,12 @@ class PaymentIntegrationTest {
         runRecoveryJob(); // FAILED, the release failed and is due again later
         assertThat(payment(paymentId).getNextRetryAt()).isNotNull();
 
-        doNothing().when(bookingClient).releasePayment(eq(bookingId), anyLong());
+        List<PaymentStatus> statusDuringRelease = new ArrayList<>();
+        doAnswer(invocation -> statusDuringRelease.add(payment(paymentId).getStatus()))
+                .when(bookingClient).releasePayment(eq(bookingId), anyLong());
         Payment result = paymentConfirmationService.applyChargeResult(payment(paymentId),
                 PaymentProvider.ChargeResult.success("mock_late"));
+        assertThat(statusDuringRelease).containsExactly(PaymentStatus.FAILED); // released before REFUND_PENDING
 
         assertThat(result.getStatus()).isEqualTo(PaymentStatus.REFUNDED);
         InOrder order = inOrder(bookingClient, paymentProvider);
@@ -352,6 +355,9 @@ class PaymentIntegrationTest {
         jdbcTemplate.update("update payments set created_at = created_at - interval '11 minutes' where id = ?",
                 paymentId);
         runRecoveryJob();
+        // not even translated by the client: the refund must still follow
+        doThrow(new IllegalStateException("token request failed"))
+                .when(bookingClient).releasePayment(eq(bookingId), anyLong());
         double alertsBefore = Metrics.globalRegistry.counter("payments.needs_attention").count();
 
         Payment result = paymentConfirmationService.applyChargeResult(payment(paymentId),

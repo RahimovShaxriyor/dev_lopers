@@ -103,12 +103,20 @@ public class PaymentConfirmationService {
                 return confirmBooking(reload(id));
             }
             Payment current = reload(id);
-            if (current.getStatus() == PaymentStatus.FAILED
-                    && (current.isNeedsAttention() || current.getNextRetryAt() != null)) {
-                releaseBeforeLateChargeRefund(current); // before the switch: REFUND_PENDING is never released
-            }
+            // the release before the switch: REFUND_PENDING is never released
+            String unreleased = current.getStatus() == PaymentStatus.FAILED
+                    && (current.isNeedsAttention() || current.getNextRetryAt() != null)
+                    ? releaseBeforeLateChargeRefund(current) : null;
             if (current.getStatus() == PaymentStatus.FAILED
                     && paymentRepository.markLateChargeRefundPending(id, result.providerReference(), now) == 1) {
+                if (unreleased != null) { // reported once, by the request that switched the status
+                    if (!current.isNeedsAttention()) { // a release given up before was counted then
+                        NEEDS_ATTENTION.increment();
+                    }
+                    log.error("NEEDS_ATTENTION payment={} booking={} status=REFUND_PENDING"
+                            + " reason=BOOKING_RELEASE_UNFINISHED ({}, payment failed with {}), the late charge will be"
+                            + " refunded", id, current.getBookingId(), unreleased, current.getFailureReason());
+                }
                 log.error("Payment {} was given up as FAILED but the provider charged it ({}): refunding",
                         id, result.providerReference());
                 return refund(reload(id));
@@ -200,20 +208,21 @@ public class PaymentConfirmationService {
     /**
      * The booking release of the FAILED payment was still due (or given up), but the payment now leaves FAILED, so
      * the job will not release it any more: one more try now; if booking-service still refuses, a person must do it.
-     * Releasing twice is harmless (nothing to release = done).
+     * Releasing twice is harmless (nothing to release = done). Never throws: the refund must follow in any case.
+     *
+     * @return null when released, otherwise why not
      */
-    private void releaseBeforeLateChargeRefund(Payment failed) {
+    private String releaseBeforeLateChargeRefund(Payment failed) {
         try {
             bookingClient.releasePayment(failed.getBookingId(), failed.getId());
+            return null;
         } catch (NotFoundException | ConflictException e) {
-            // no such booking or nothing to release: done
+            return null; // no such booking or nothing to release: done
         } catch (ApiException e) {
-            if (!failed.isNeedsAttention()) { // a release given up before was counted then
-                NEEDS_ATTENTION.increment();
-            }
-            log.error("NEEDS_ATTENTION payment={} booking={} status=FAILED reason=BOOKING_RELEASE_UNFINISHED ({},"
-                    + " payment failed with {}), the late charge is refunded", failed.getId(), failed.getBookingId(),
-                    e.getCode(), failed.getFailureReason());
+            return e.getCode();
+        } catch (RuntimeException e) {
+            log.warn("Payment {}: booking {} not released: {}", failed.getId(), failed.getBookingId(), e.toString());
+            return "BOOKING_RELEASE_ERROR";
         }
     }
 
