@@ -38,7 +38,8 @@ class LocalTokenBuckets {
         String bucketKey = key;
         if (buckets.size() >= MAX_KEYS && !buckets.containsKey(key)) {
             long last = lastSweep.get();
-            if (now - last >= SWEEP_INTERVAL_MILLIS && lastSweep.compareAndSet(last, now)) {
+            boolean due = now - last >= SWEEP_INTERVAL_MILLIS || now < last; // the wall clock may step back
+            if (due && lastSweep.compareAndSet(last, now)) {
                 buckets.values().removeIf(bucket -> bucket.isFull(now));
             }
             if (buckets.size() >= MAX_KEYS) {

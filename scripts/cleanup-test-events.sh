@@ -40,6 +40,7 @@ while :; do
 done
 
 cancelled=0
+failed=0
 while IFS= read -r event; do
   [[ -n "$event" ]] || continue
   id=$(jq -r .id <<< "$event")
@@ -53,7 +54,9 @@ while IFS= read -r event; do
     echo "cancelled #$id $(jq -r .title <<< "$event")"
     cancelled=$((cancelled + 1))
   else
-    echo "#$id: HTTP $status $(cat "$TMP_DIR/put")"
+    echo "NOT cancelled #$id: HTTP $status $(cat "$TMP_DIR/put")"
+    failed=$((failed + 1))
   fi
 done < "$TMP_DIR/found"
-echo "Found $(grep -c . "$TMP_DIR/found" || true) test event(s), cancelled $cancelled"
+echo "Found $(grep -c . "$TMP_DIR/found" || true) test event(s), cancelled $cancelled, failed $failed"
+(( failed == 0 ))

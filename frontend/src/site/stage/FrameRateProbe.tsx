@@ -5,6 +5,8 @@ import { useShow } from './showContext';
 
 /** Frames of the first moments of a drop are skipped too: the confetti and lasers are only starting. */
 const SKIP_SECONDS_OF_DROP = 0.3;
+/** Counted drop frames skipped on every new canvas: shader compilation (a canvas may mount in the middle of a drop). */
+const WARMUP_SECONDS = 0.5;
 
 /**
  * Measures the frame rate once, while the scene animates, and reports it (Scene3D lowers the tier if needed).
@@ -12,7 +14,7 @@ const SKIP_SECONDS_OF_DROP = 0.3;
  * that continues the show in a lighter section (showResume) still measures the next drop, not the groove.
  */
 export function FrameRateProbe({ enabled, onFrameRate }: { enabled: boolean; onFrameRate: (fps: number) => void }) {
-  const meter = useRef(createFrameMeter(0));
+  const meter = useRef(createFrameMeter(WARMUP_SECONDS));
   const show = useShow();
   useFrame((_, delta) => {
     const { beat } = show.current;

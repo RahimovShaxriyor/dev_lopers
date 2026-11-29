@@ -53,7 +53,11 @@ export function Scene3D<P extends object = object>({ scene: Scene, sceneProps, f
     return <>{fallback}</>;
   }
   const onFrameRate = (fps: number) => {
-    measuredForVisit = lower(measuredForVisit, tierAfterMeasure(tier, fps));
+    const allowed = tierAfterMeasure(tier, fps);
+    if (allowed === tier) {
+      return; // fast enough: a later, larger tier (wider window) may still be tried
+    }
+    measuredForVisit = lower(measuredForVisit, allowed);
     setMeasuredTier(measuredForVisit);
   };
   return (

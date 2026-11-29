@@ -133,7 +133,6 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
                 p.providerReference = :reference,
                 p.failureReason = 'LATE_CHARGE',
                 p.retryCount = 0,
-                p.needsAttention = false,
                 p.nextRetryAt = :now,
                 p.updatedAt = :now,
                 p.version = p.version + 1
