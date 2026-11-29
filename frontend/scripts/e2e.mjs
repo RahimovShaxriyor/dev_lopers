@@ -90,7 +90,7 @@ async function adminAccessToken(email, password) {
   // the administrator is refused (stale password in .env, blocked, locked): the caller may fall back; other errors fail the run
   const tokens = await api('/auth/login', { method: 'POST', body: { email, password } }).catch((error) => {
     throw Object.assign(error, {
-      adminLogin: /^POST \/auth\/login: HTTP (401|403) |^POST \/auth\/login: HTTP 429 .*ACCOUNT_LOCKED/.test(error.message),
+      adminLogin: /^POST \/auth\/login: HTTP (401|403) |^POST \/auth\/login: HTTP 429 .*ACCOUNT_LOCKED/s.test(error.message),
     });
   });
   if (!tokens.mustChangePassword) {

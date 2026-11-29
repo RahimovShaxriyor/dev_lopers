@@ -121,7 +121,7 @@ public class PaymentConfirmationService {
                         id, result.providerReference());
                 return refund(reload(id));
             }
-            return current; // another request applied the answer first
+            return reload(id); // another request applied the answer first (current may be old: the release took time)
         }
         if (paymentRepository.markFailed(id, result.failureReason(), now, now) == 1) {
             return releaseBooking(reload(id));
@@ -219,9 +219,10 @@ public class PaymentConfirmationService {
         } catch (NotFoundException | ConflictException e) {
             return null; // no such booking or nothing to release: done
         } catch (ApiException e) {
+            log.warn("Payment {}: booking {} not released: {}", failed.getId(), failed.getBookingId(), e.getCode());
             return e.getCode();
         } catch (RuntimeException e) {
-            log.warn("Payment {}: booking {} not released: {}", failed.getId(), failed.getBookingId(), e.toString());
+            log.error("Payment {}: booking {} not released", failed.getId(), failed.getBookingId(), e);
             return "BOOKING_RELEASE_ERROR";
         }
     }
