@@ -103,7 +103,8 @@ public class PaymentConfirmationService {
                 return confirmBooking(reload(id));
             }
             Payment current = reload(id);
-            // the release before the switch: REFUND_PENDING is never released
+            // release before the switch: the job never releases a REFUND_PENDING payment (a parallel request that loses
+            // the switch may release once more after it: harmless, nothing to release)
             String unreleased = current.getStatus() == PaymentStatus.FAILED
                     && (current.isNeedsAttention() || current.getNextRetryAt() != null)
                     ? releaseBeforeLateChargeRefund(current) : null;
