@@ -82,8 +82,6 @@ async function findEventWithFreeSeats() {
   return null;
 }
 
-const ADMIN_MUST_CHANGE_PASSWORD = 'The administrator must change the password first';
-
 /**
  * A fresh system (CI) makes the first administrator change the password from .env first (403 PASSWORD_CHANGE_REQUIRED
  * otherwise): with E2E_ALLOW_ADMIN_RESET=1 (CI only) change it and change it back, so the value in .env keeps working.
@@ -94,7 +92,7 @@ async function adminAccessToken(email, password) {
     return tokens.accessToken;
   }
   if (process.env.E2E_ALLOW_ADMIN_RESET !== '1') {
-    throw new Error(`${ADMIN_MUST_CHANGE_PASSWORD} (on a throwaway system: E2E_ALLOW_ADMIN_RESET=1)`);
+    throw new Error('The administrator must change the password first (on a throwaway system: E2E_ALLOW_ADMIN_RESET=1)');
   }
   const changed = await api('/auth/change-password', {
     method: 'POST',
@@ -114,7 +112,9 @@ async function adminAccessToken(email, password) {
  * on them. It is cancelled at the end (cancelTestEvent), so it does not stay on the site.
  */
 async function createTestEvent(email, password, onCreated) {
-  const accessToken = await adminAccessToken(email, password);
+  const accessToken = await adminAccessToken(email, password).catch((error) => {
+    throw Object.assign(error, { adminLogin: true });
+  });
   const startsAt = new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString();
   const event = await api('/events', {
     method: 'POST',
@@ -188,8 +188,9 @@ try {
     eventId = await createTestEvent(admin.email, admin.password, (id) => {
       testEventId = id;
     }).catch((error) => {
-      // only a fresh administrator that must change the password: buy in an existing event as before
-      if (!error.message.startsWith(ADMIN_MUST_CHANGE_PASSWORD)) {
+      // only when the administrator cannot log in (must change the password, or the .env password is stale):
+      // buy in an existing event as before; other errors (creating the event or its seats) fail the run
+      if (!error.adminLogin) {
         throw error;
       }
       console.log(`    (no own test event: ${error.message})`);

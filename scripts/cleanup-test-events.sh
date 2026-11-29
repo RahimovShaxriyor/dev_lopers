@@ -22,6 +22,7 @@ ADMIN_EMAIL="${ADMIN_EMAIL:-$(env_value IDENTITY_ADMIN_EMAIL)}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-$(env_value IDENTITY_ADMIN_PASSWORD)}"
 [[ -n "$ADMIN_EMAIL" && -n "$ADMIN_PASSWORD" ]] || { echo "Set ADMIN_EMAIL and ADMIN_PASSWORD"; exit 1; }
 
+: > "$TMP_DIR/login" # a lost connection leaves the file empty, not with an older answer
 status=$(curl -s -o "$TMP_DIR/login" -w '%{http_code}' -X POST "$BASE_URL/api/auth/login" -H 'Content-Type: application/json' \
   -d "$(jq -nc --arg e "$ADMIN_EMAIL" --arg p "$ADMIN_PASSWORD" '{email: $e, password: $p}')") || true # 000 = no connection
 [[ "$status" == 200 ]] || { echo "admin login: HTTP $status $(cat "$TMP_DIR/login")"; exit 1; }
@@ -31,6 +32,7 @@ TOKEN=$(jq -r .accessToken "$TMP_DIR/login")
 : > "$TMP_DIR/found"
 page=0
 while :; do
+  : > "$TMP_DIR/page"
   status=$(curl -s -o "$TMP_DIR/page" -w '%{http_code}' "$BASE_URL/api/events?status=PUBLISHED&page=$page&size=100" \
     -H "Authorization: Bearer $TOKEN") || true
   [[ "$status" == 200 ]] || { echo "list events: HTTP $status $(cat "$TMP_DIR/page")"; exit 1; }
@@ -48,6 +50,7 @@ while IFS= read -r event; do
     echo "would cancel #$id $(jq -r .title <<< "$event")"
     continue
   fi
+  : > "$TMP_DIR/put"
   status=$(curl -s -o "$TMP_DIR/put" -w '%{http_code}' -X PUT "$BASE_URL/api/events/$id" -H 'Content-Type: application/json' \
     -H "Authorization: Bearer $TOKEN" -d "$(jq -c '{title, description, venue, startsAt, status: "CANCELLED"}' <<< "$event")") || true
   if [[ "$status" == 200 ]]; then
