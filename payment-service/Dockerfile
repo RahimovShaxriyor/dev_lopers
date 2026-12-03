@@ -3,7 +3,7 @@
 
 # ---- build stage: compile only this module (and its parents) with the Maven Wrapper ----
 # Base images are pinned (Dependabot proposes updates: .github/dependabot.yml)
-FROM eclipse-temurin:21.0.13_9-jdk AS build
+FROM eclipse-temurin:24.0.2_12-jdk AS build
 WORKDIR /workspace
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
@@ -22,7 +22,7 @@ COPY payment-service/src payment-service/src
 RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q -pl payment-service -am package -DskipTests
 
 # ---- runtime stage: small JRE image, non-root user ----
-FROM eclipse-temurin:21.0.13_9-jre-alpine
+FROM eclipse-temurin:24.0.2_12-jre-alpine
 RUN addgroup -S app && adduser -S app -G app
 WORKDIR /app
 COPY --from=build /workspace/payment-service/target/payment-service-0.1.0-SNAPSHOT.jar app.jar
