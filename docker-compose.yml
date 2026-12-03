@@ -467,7 +467,7 @@ services:
   # Automatic certificates (Let's Encrypt) for CHIPTA_DOMAIN; the domain's DNS must point here and ports 80/443 be open.
   # /api goes straight to the gateway (Caddy writes the visitor address into X-Forwarded-For), the rest to the web site.
   caddy:
-    image: caddy:2.10-alpine
+    image: caddy:2.11-alpine
     profiles: ["tls"]
     restart: unless-stopped
     logging: *logging
