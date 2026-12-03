@@ -58,7 +58,7 @@ x-postgres-env: &postgres-env
   POSTGRES_DB: postgres
 
 x-postgres: &postgres
-  image: postgres:17.12-alpine
+  image: postgres:19.0-alpine
   restart: unless-stopped
   logging: *logging
   mem_limit: 256m
@@ -79,7 +79,7 @@ services:
   # every database (it then writes a marker into each new volume) or the old volume is removed.
   # New installs: the old volume is empty, the check passes.
   db-upgrade-check:
-    image: postgres:17.12-alpine
+    image: postgres:19.0-alpine
     restart: "no"
     logging: *logging
     mem_limit: 32m
@@ -194,7 +194,7 @@ services:
   # scripts/migrate-to-db-per-service.sh: it starts with  --profile legacy  and keeps the old volume postgres-data.
   # Remove it (and the volume) once the migration is verified - the script prints the commands.
   postgres:
-    image: postgres:17.12-alpine
+    image: postgres:19.0-alpine
     profiles: ["legacy"]
     restart: "no"
     logging: *logging
