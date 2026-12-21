@@ -1,5 +1,5 @@
-# GitLab CI/CD for the Chipta microservices project.
-# Requires a GitLab Docker executor with privileged mode for Testcontainers / Docker-in-Docker.
+# GitLab CI/CD for Chipta (Java 21 / Spring Boot + React).
+# Docker executor runner must allow privileged Docker-in-Docker for Testcontainers and image builds.
 
 workflow:
   rules:
@@ -35,6 +35,24 @@ backend-validate:
     - chmod +x mvnw
     - ./mvnw -B -ntp validate
 
+compose-validation:
+  stage: validate
+  image: docker:27.5.1-cli
+  services:
+    - name: docker:27.5.1-dind
+      alias: docker
+  script:
+    - cp .env.example .env
+    - |
+      while IFS='=' read -r key value; do
+        case "$value" in
+          change-me*) sed -i "s|^$key=.*|$key=ci-only-$CI_PIPELINE_ID-$key|" .env ;;
+        esac
+      done < .env.example
+    - docker compose config -q
+    - docker compose --profile tls config -q
+    - docker compose --profile legacy config -q
+
 backend-test:
   extends: .maven-cache
   stage: test
@@ -42,9 +60,6 @@ backend-test:
   services:
     - name: docker:27.5.1-dind
       alias: docker
-  variables:
-    # Testcontainers starts disposable PostgreSQL containers for integration tests.
-    TESTCONTAINERS_RYUK_DISABLED: "true"
   script:
     - chmod +x mvnw
     - ./mvnw -B -ntp verify
@@ -56,7 +71,6 @@ backend-test:
         - "**/target/surefire-reports/TEST-*.xml"
     paths:
       - "**/target/site/jacoco/"
-    expose_as: "Backend test and coverage reports"
 
 frontend-checks:
   stage: test
@@ -80,23 +94,13 @@ frontend-checks:
     paths:
       - frontend/dist/
 
-compose-validation:
-  stage: validate
-  image: docker:27.5.1-cli
-  services:
-    - name: docker:27.5.1-dind
-      alias: docker
+gitleaks:
+  stage: security
+  image:
+    name: ghcr.io/gitleaks/gitleaks:v8.30.1
+    entrypoint: [""]
   script:
-    - cp .env.example .env
-    - |
-      while IFS='=' read -r key value; do
-        case "$value" in
-          change-me*) sed -i "s|^$key=.*|$key=ci-only-$CI_PIPELINE_ID-$key|" .env ;;
-        esac
-      done < .env.example
-    - docker compose config -q
-    - docker compose --profile tls config -q
-    - docker compose --profile legacy config -q
+    - gitleaks git --redact --no-banner --exit-code 1 .
 
 trivy-filesystem-scan:
   stage: security
@@ -112,7 +116,7 @@ trivy-filesystem-scan:
     paths:
       - trivy-report.json
 
-docker-image-build:
+build-scan-push-images:
   stage: package
   image: docker:27.5.1-cli
   services:
@@ -121,18 +125,26 @@ docker-image-build:
   needs:
     - backend-test
     - frontend-checks
+    - gitleaks
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
-    - docker build -f api-gateway/Dockerfile -t "$CI_PROJECT_PATH/api-gateway:$CI_COMMIT_SHORT_SHA" .
-    - docker build -f event-service/Dockerfile -t "$CI_PROJECT_PATH/event-service:$CI_COMMIT_SHORT_SHA" .
-    - docker build -f seat-service/Dockerfile -t "$CI_PROJECT_PATH/seat-service:$CI_COMMIT_SHORT_SHA" .
-    - docker build -f booking-service/Dockerfile -t "$CI_PROJECT_PATH/booking-service:$CI_COMMIT_SHORT_SHA" .
-    - docker build -f payment-service/Dockerfile -t "$CI_PROJECT_PATH/payment-service:$CI_COMMIT_SHORT_SHA" .
-    - docker build -f ticket-service/Dockerfile -t "$CI_PROJECT_PATH/ticket-service:$CI_COMMIT_SHORT_SHA" .
-    - docker build -f identity-service/Dockerfile -t "$CI_PROJECT_PATH/identity-service:$CI_COMMIT_SHORT_SHA" .
-    - docker save "$CI_PROJECT_PATH/api-gateway:$CI_COMMIT_SHORT_SHA" "$CI_PROJECT_PATH/event-service:$CI_COMMIT_SHORT_SHA" "$CI_PROJECT_PATH/seat-service:$CI_COMMIT_SHORT_SHA" "$CI_PROJECT_PATH/booking-service:$CI_COMMIT_SHORT_SHA" "$CI_PROJECT_PATH/payment-service:$CI_COMMIT_SHORT_SHA" "$CI_PROJECT_PATH/ticket-service:$CI_COMMIT_SHORT_SHA" "$CI_PROJECT_PATH/identity-service:$CI_COMMIT_SHORT_SHA" | gzip > microservices-images.tar.gz
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - |
+      set -eu
+      for service in api-gateway event-service seat-service booking-service payment-service ticket-service identity-service; do
+        image="$CI_REGISTRY_IMAGE/$service:$CI_COMMIT_SHORT_SHA"
+        docker build -f "$service/Dockerfile" -t "$image" .
+        docker save "$image" -o "$service-image.tar"
+        docker run --rm -v "$CI_PROJECT_DIR:/work" aquasec/trivy:0.58.2 image           --input "/work/$service-image.tar"           --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+        docker push "$image" | tee "$service-push.log"
+        digest=$(grep -oE 'digest: sha256:[0-9a-f]+' "$service-push.log" | tail -1 | cut -d' ' -f2)
+        test -n "$digest"
+        printf '%s@%s\n' "${image%:*}" "$digest" >> pushed-images.txt
+        rm -f "$service-image.tar" "$service-push.log"
+      done
+    - docker logout "$CI_REGISTRY"
   artifacts:
     expire_in: 7 days
     paths:
-      - microservices-images.tar.gz
+      - pushed-images.txt
