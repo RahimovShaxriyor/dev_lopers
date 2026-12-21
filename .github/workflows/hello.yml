@@ -1,0 +1,73 @@
+name: DevOps hello and workflow fundamentals
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      who:
+        description: Who is on call today?
+        required: false
+        default: platform team
+        type: string
+  schedule:
+    - cron: "17 6 * * 1-5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hello-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    outputs:
+      short_sha: ${{ steps.sha.outputs.short }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Say hello safely
+        env:
+          ACTOR: ${{ github.actor }}
+          EVENT: ${{ github.event_name }}
+          WHO: ${{ inputs.who || 'nobody (not a manual run)' }}
+        run: |
+          echo "Hello from $ACTOR, started by: $EVENT"
+          echo "On call: $WHO"
+          echo "Runner: $(uname -a)"
+          echo "CPUs: $(nproc)"
+          free -h
+          df -h /
+
+      - name: Short commit id
+        id: sha
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Only on pull requests
+        if: github.event_name == 'pull_request'
+        run: echo "This run checks a pull request."
+
+      - name: Report a previous failure
+        if: failure()
+        run: echo "A previous step failed. Review its log."
+
+  report:
+    needs: greet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Write run summary
+        env:
+          SHORT_SHA: ${{ needs.greet.outputs.short_sha }}
+        run: |
+          {
+            echo "### dev_lopers at $SHORT_SHA"
+            echo "- Tracked files: $(git ls-files | wc -l)"
+            echo "- Workflow: $GITHUB_WORKFLOW"
+          } >> "$GITHUB_STEP_SUMMARY"
